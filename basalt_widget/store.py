@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS days (
 CREATE TABLE IF NOT EXISTS requests (
   id TEXT PRIMARY KEY, ts REAL, slot INTEGER, path TEXT, finish TEXT,
   prompt INTEGER, reused INTEGER, output INTEGER, prompt_ms REAL, decode REAL,
-  hit REAL, draft_off INTEGER, draft_acc INTEGER, draft_len REAL, ttft REAL, duration REAL);
+  hit REAL, draft_off INTEGER, draft_acc INTEGER, draft_len REAL, ttft REAL, duration REAL,
+  pcie REAL, ssd REAL);
 CREATE INDEX IF NOT EXISTS requests_ts ON requests (ts);
 CREATE TABLE IF NOT EXISTS marks (key TEXT PRIMARY KEY, value TEXT);
 """
@@ -76,12 +77,23 @@ class History:
     def _open(self):
         try:
             self.db = sqlite3.connect(str(self.path), check_same_thread=False)
+            self.db.row_factory = sqlite3.Row                # rows read by name below, not by position
             self.db.executescript(SCHEMA)
             self.db.commit()
+            self._upgrade()
             self._prune()
         except sqlite3.Error as e:
             _log(f"history.sqlite3: {e!r}")
             self.db = None
+
+    def _upgrade(self):
+        """Columns added after a file was first written: CREATE TABLE IF NOT EXISTS leaves a table that is
+        already there alone, so anything new is added here instead."""
+        have = {row["name"] for row in self.db.execute("PRAGMA table_info(requests)")}
+        for name in ("pcie", "ssd"):
+            if name not in have:
+                self.db.execute(f"ALTER TABLE requests ADD COLUMN {name} REAL")
+        self.db.commit()
 
     def _prune(self):
         try:
@@ -152,13 +164,14 @@ class History:
                         continue
                     self.db.execute(
                         "INSERT OR IGNORE INTO requests (id, ts, slot, path, finish, prompt, reused, output,"
-                        " prompt_ms, decode, hit, draft_off, draft_acc, draft_len, ttft, duration)"
-                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        " prompt_ms, decode, hit, draft_off, draft_acc, draft_len, ttft, duration, pcie, ssd)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (str(row["id"]), row.get("time"), row.get("slot"), row.get("path"), row.get("finish"),
                          row.get("prompt_tokens"), row.get("reused"), row.get("output_tokens"),
                          row.get("prompt_ms"), row.get("decode_tok_s"), row.get("hit_rate"),
                          row.get("drafts_offered"), row.get("drafts_accepted"), row.get("draft_len"),
-                         row.get("ttft_s"), row.get("duration_s")))
+                         row.get("ttft_s"), row.get("duration_s"), row.get("pcie_share"),
+                         row.get("ssd_share")))
                 self.db.commit()
             except (sqlite3.Error, TypeError, ValueError) as e:
                 _log(f"history remember: {e!r}")
@@ -260,27 +273,24 @@ class History:
 
     def requests(self, limit=60, day=None):
         """The requests the file holds, newest first (the card's own record, longer than basalt's window)."""
+        columns = ("id, ts, slot, path, finish, prompt, reused, output, prompt_ms, decode, hit, draft_off,"
+                   " draft_acc, draft_len, ttft, duration, pcie, ssd")
         with self.lock:
             try:
                 if day:
                     rows = self.db.execute(
-                        "SELECT id, ts, slot, path, finish, prompt, reused, output, prompt_ms, decode, hit,"
-                        " draft_off, draft_acc, draft_len, ttft, duration FROM requests"
+                        f"SELECT {columns} FROM requests"
                         " WHERE strftime('%Y-%m-%d', ts, 'unixepoch', 'localtime') = ?"
                         " ORDER BY ts DESC LIMIT ?", (day, limit)).fetchall()
                 else:
                     rows = self.db.execute(
-                        "SELECT id, ts, slot, path, finish, prompt, reused, output, prompt_ms, decode, hit,"
-                        " draft_off, draft_acc, draft_len, ttft, duration FROM requests"
-                        " ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()
+                        f"SELECT {columns} FROM requests ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()
             except sqlite3.Error:
                 return []
-        keys = ("id", "ts", "slot", "path", "finish", "prompt", "reused", "output", "prompt_ms", "decode", "hit",
-                "draft_off", "draft_acc", "draft_len", "ttft", "duration")
         # in the shape basalt reports them, so the card reads its own record and basalt's the same way
-        return [{"id": row["id"], "time": row["ts"], "slot": row["slot"], "path": row["path"],
-                 "finish": row["finish"], "prompt_tokens": row["prompt"], "reused": row["reused"],
-                 "output_tokens": row["output"], "prompt_ms": row["prompt_ms"], "decode_tok_s": row["decode"],
-                 "hit_rate": row["hit"], "drafts_offered": row["draft_off"], "drafts_accepted": row["draft_acc"],
-                 "draft_len": row["draft_len"], "ttft_s": row["ttft"], "duration_s": row["duration"]}
-                for row in rows]
+        names = {"id": "id", "ts": "time", "slot": "slot", "path": "path", "finish": "finish",
+                 "prompt": "prompt_tokens", "reused": "reused", "output": "output_tokens",
+                 "prompt_ms": "prompt_ms", "decode": "decode_tok_s", "hit": "hit_rate",
+                 "draft_off": "drafts_offered", "draft_acc": "drafts_accepted", "draft_len": "draft_len",
+                 "ttft": "ttft_s", "duration": "duration_s", "pcie": "pcie_share", "ssd": "ssd_share"}
+        return [{names[key]: value for key, value in zip(names, row)} for row in rows]
