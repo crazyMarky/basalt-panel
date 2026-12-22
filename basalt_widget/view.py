@@ -737,7 +737,8 @@ class Card:
             ("草稿接受", f"{req.get('drafts_accepted') or 0:,} / {offered:,}" if offered else "—"),
             ("接受率", measure(100 * req.get("drafts_accepted") / offered, "%") if offered else "—"),
             ("草稿长度", measure(req.get("draft_len"), "", 2)),
-            ("PCIe / SSD", f"{req.get('pcie_share') or 0:.0%} / {req.get('ssd_share') or 0:.0%}"),
+            ("PCIe / SSD", " / ".join(f"{value:.0%}" if value is not None else "—"
+                                      for value in (req.get("pcie_share"), req.get("ssd_share")))),
         ])
 
     def totals(self):
