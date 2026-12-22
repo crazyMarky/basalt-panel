@@ -486,6 +486,7 @@ class Collector(threading.Thread):
         self.trend = {key: deque(maxlen=TREND) for key in ("util", "power", "temp", "ram", "basalt", "cpu")}
         self.remembered, self.alerts = 0.0, {}                # when the history was last fed; the alert cooldowns
         self.seen = {"service": None, "watchdog": None}       # what happened since the last second
+        self.history_block = {"today": {}, "week": [], "recent": [], "prices": (0, 0)}
         self.stream.start()                                   # last: a frame may arrive at any moment
 
     def run(self):
@@ -594,15 +595,17 @@ class Collector(threading.Thread):
 
     def _remember(self, metrics, now):
         """Basalt's counters and requests, folded into history.sqlite3: every few seconds, because that file
-        is written and read back rather than kept in memory."""
+        is written and read back rather than kept in memory. The block the card shows is read here too -
+        once per fold, not once per frame."""
         if now - self.remembered < self.HISTORY_EVERY:
             return
         self.remembered = now
         metrics = metrics or {}
         self.history.remember(metrics.get("requests") or [])   # before observe: the first look folds in
         self.history.observe(metrics.get("totals") or {}, now)  # what these requests already show
+        self.history_block = self._read_history(metrics.get("totals") or {})
 
-    def _history(self, totals):
+    def _read_history(self, totals):
         """Today, the last seven days and the requests the file holds: the card's history section."""
         prices = self.prices(totals)
         try:
@@ -634,7 +637,6 @@ class Collector(threading.Thread):
             metrics, status, slots = self.basalt.keep["metrics"], None, None
         engine = (metrics or {}).get("engine") or {}
         self.release.saw(engine.get("version"), engine.get("commit"))
-        totals = (metrics or {}).get("totals") or {}
         self._remember(metrics, now)
         return {
             "now": now,
@@ -647,7 +649,7 @@ class Collector(threading.Thread):
             **self.measured,
             "trend": {key: list(values) for key, values in self.trend.items()},
             "release": self.release.shown(),
-            "history": self._history(totals),
+            "history": self.history_block,
         }
 
     @staticmethod
