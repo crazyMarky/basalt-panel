@@ -183,14 +183,14 @@ class Widget:
     def __init__(self):
         self.settings = load_settings()
         self.mode = self.settings["mode"]
-        self.heights = view.heights(self.collector.state)
-        self.slot_rows = view.slot_rows(self.collector.state)
         self.collector = Collector()
         try:
             self.collector.state = self.collector.snapshot()    # the first picture is ready when the card appears
         except Exception:                                         # the card comes up with dashes all the same
             log(traceback.format_exc())
             self.collector.state = collector.empty()
+        self.heights = view.heights(self.collector.state)   # the engine's slot count may make the card taller
+        self.slot_rows = view.slot_rows(self.collector.state)
         self.collector.start()
         self.painted = None
         self.hwnd = self.surface = None
