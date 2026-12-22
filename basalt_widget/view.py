@@ -266,6 +266,11 @@ class Card:
         self.rel = st.get("release") or {}
         self.y = 18.0
         self.hits = {}
+        try:
+            count = int(st.get("slot_count") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        self.slot_count = count if count >= 1 else 4          # the engine's own count; the grid follows it
         self.slot_rows = self.slot_states()
 
     @property
@@ -276,10 +281,15 @@ class Card:
         """Per slot: (state, rate, the stream's row). Without rows (the stream is down) the last rate in
         basalt's own history says whether the slot works."""
         up = self.st["service"] == "up"
-        rows = {row["id"]: row for row in self.st.get("slots") or []}
+        rows = {}
+        for row in self.st.get("slots") or []:                 # the stream's ids may be numbers or strings
+            try:
+                rows[int(row.get("id"))] = row
+            except (TypeError, ValueError):
+                pass
         rates = self.req["slot_history"]
         result = []
-        for index in range(4):
+        for index in range(max(self.slot_count, 1)):
             row = rows.get(index) if up else None
             rate = row.get("tok_s") if row else ((rates[index] or [0])[-1] if index < len(rates) else 0)
             state = row.get("state", "idle") if row else ("decoding" if rate and rate > 0.5 else "idle")
@@ -510,34 +520,42 @@ class Card:
             self.slot_chips()
 
     def slot_chips(self):
-        """The compact card's line on the slots: four chips, lit while the slot works."""
+        """The compact card's slot strip: one chip per slot, lit while it works. At most four to a row;
+        one to three slots sit in a single, wider row; more flow onto further rows."""
         cv = self.cv
-        height, gap, width = 30, 8, (CW - 24) / 4
+        count = max(len(self.slot_rows), 1)
+        per_row, gap, height = min(count, 4), 8, 30
+        width = (CW - gap * (per_row - 1)) / per_row
         for index, (state, rate, row) in enumerate(self.slot_rows):
-            x, top = X0 + index * (width + gap), self.y
+            line, col = divmod(index, per_row)
+            x, top = X0 + col * (width + gap), self.y + line * (height + 12)
             busy = state != "idle"
             tint, light = (BLUE, BLUE_LIGHT) if state == "prefill" else (VIOLET, VIOLET_LIGHT)
             cv.fill_round(x, top, width, height, 9, fade(tint, .16) if busy else TRACK)
             cv.text(x + 9, top + 8, [run(f"s{index}", LABEL, TEXT if busy else FAINT, SEMIBOLD)])
             cv.text(x + width - 9, top + 8, [run(slot_value(state, rate, row), LABEL, light if busy else FAINT, SEMIBOLD)],
                     align="right")
-        self.y += height + 12
+        self.y += ((count + per_row - 1) // per_row) * (height + 12)
 
     def slot_charts(self):
-        """The four slots side by side, each with its rate over the last minute on one scale for all four,
-        then how much of its context its conversation holds."""
+        """The slots side by side, each with its rate over the last minute on one scale shared by all of
+        them, then how much of its context its conversation holds. At most four to a row; one to three
+        slots sit in a single, wider row; more flow onto further rows."""
         cv, req, up = self.cv, self.req, self.st["service"] == "up"
         active = sum(1 for state, _, _ in self.slot_rows if state != "idle")
         kv = ((self.st.get("metrics") or {}).get("live") or {}).get("kv") or {}
-        right = f"进行中 {active} / {req['slots_total'] or 4}" + (f" · 排队 {req['queued']}" if req["queued"] else "")
+        right = f"进行中 {active} / {self.slot_count}" + (f" · 排队 {req['queued']}" if req["queued"] else "")
         if kv and up:
             right += f" · KV {toks(kv.get('used_tokens'))} / {toks(kv.get('capacity_tokens'))} tok"
         self.section("槽位", [run(right, LABEL, FAINT)], legend=(("生成", VIOLET_LIGHT), ("读入", BLUE_LIGHT)))
-        height, gap, width = 72, 8, (CW - 24) / 4
+        count = max(len(self.slot_rows), 1)
+        per_row, gap, height = min(count, 4), 8, 72
+        width = (CW - gap * (per_row - 1)) / per_row
         history = req["slot_history"]
         peak = max([max(column) for column in history if column] + [40.0])
         for index, (state, rate, row) in enumerate(self.slot_rows):
-            x, top = X0 + index * (width + gap), self.y
+            line, col = divmod(index, per_row)
+            x, top = X0 + col * (width + gap), self.y + line * (height + 12)
             busy = state != "idle"
             tint, light = (BLUE, BLUE_LIGHT) if state == "prefill" else (VIOLET, VIOLET_LIGHT)
             cv.fill_round(x, top, width, height, 10, fade(tint, .10) if busy else TRACK)
@@ -559,7 +577,7 @@ class Card:
             cv.fill_round(x + 9, top + 61, width - 18, 3, 1.5, TRACK)
             if used:
                 cv.fill_round_gradient(x + 9, top + 61, max((width - 18) * min(used / n_ctx, 1.0), 3), 3, 1.5, tint, light)
-        self.y += height + 12
+        self.y += ((count + per_row - 1) // per_row) * (height + 12)
 
     def gpu(self):
         cv, g = self.cv, self.st.get("gpu")
@@ -742,13 +760,30 @@ def draw(cv, st, mode, height=None, hover=None, now=None):
     return math.ceil(card.y), card.hits
 
 
-def heights():
-    """How tall each layout is. Neither depends on the data, so this is asked once."""
+ROW_HEIGHT = {COMPACT: 42, DETAILED: 84}         # what one further row of slot chips / charts adds
+
+
+def slot_rows(state=None):
+    """How many rows the slot grid needs: the chips flow at most four to a row, one to three slots sit
+    in a single (wider) row. The count comes from the engine; a missing one counts as four."""
+    try:
+        count = int((state or {}).get("slot_count") or 4)
+    except (TypeError, ValueError):
+        count = 4
+    count = max(count, 1)
+    return -(-count // min(count, 4))
+
+
+def heights(state=None):
+    """How tall each layout is: the base card (one row of slots) measured by drawing it once, plus a
+    row's height for every further row the engine's slot count needs."""
     surface = gdi.Surface(W, TALL)
     cv = gdi.Canvas(surface)
     try:
         blank = {"service": "down", "metrics": None}
-        return {mode: draw(cv, blank, mode)[0] for mode in (COMPACT, DETAILED)}
+        base = {mode: draw(cv, blank, mode)[0] for mode in (COMPACT, DETAILED)}
     finally:
         cv.close()
         surface.close()
+    extra = slot_rows(state) - 1
+    return {mode: base[mode] + extra * ROW_HEIGHT[mode] for mode in (COMPACT, DETAILED)}

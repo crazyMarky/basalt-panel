@@ -19,7 +19,8 @@
 
 - **服务状态**：运行中 / 加载中 / 已停止，版本号与最新发布对比（有新版时出现琥珀色标签）
 - **实时请求**：生成速度（tok/s）或读入速度、上下文占用条；详细模式有近 60 秒的速度曲线
-- **4 个槽位**：各自在读入（蓝）、生成（紫）还是空闲，速率小图共用一个纵轴刻度
+- **槽位**：数量跟随 basalt 引擎的配置（`batch_slots`）——1 个到几十个都行；芯片最多一行放 4 个，
+  多于 4 个自动换行，卡片随之变高；每个槽位显示在读入（蓝）、生成（紫）还是空闲，速率小图共用一个纵轴刻度
 - **GPU**：显存及构成（专家权重 / KV 缓存 / 其余）、利用率、温度、功耗，近 60 秒走势
 - **内存**：物理内存、basalt 进程占用、CPU、已提交，近 60 秒走势
 - **最近请求**：最近 8 个请求的用时条，蓝色是读入提示的时间、紫色是生成回答的时间
@@ -91,7 +92,7 @@ powershell -ExecutionPolicy Bypass -File install-watchdog.ps1 -BasaltDir D:\basa
 
 | 数据 | 来源 |
 |---|---|
-| 请求、速度、历史、累计、版本、槽位 | basalt 的 `/api/state/stream`（断线自动退回 `/metrics` + `/status`） |
+| 请求、速度、历史、累计、版本、槽位 | basalt 的 `/api/state/stream`（断线自动退回 `/metrics` + `/status`）；槽位数取自引擎（`live.slots.total` / `engine.batch_slots`） |
 | 服务状态 | basalt 的 `/health` |
 | GPU | 显卡驱动自带的 NVML（nvml.dll），失败时退回 nvidia-smi |
 | 内存、CPU、basalt 进程 | Windows API |

@@ -496,10 +496,28 @@ class Collector(threading.Thread):
             "metrics": metrics,
             "status": status,
             "slots": slots,
+            "slot_count": self.slot_count(metrics, slots),
             **self.measured,
             "trend": {key: list(values) for key, values in self.trend.items()},
             "release": self.release.shown(),
         }
+
+    @staticmethod
+    def slot_count(metrics, slots):
+        """How many slots the engine runs: what its live state says, else its configured batch size, else
+        what actually arrived on the stream or in the history. The card's slot grid and its height follow
+        this figure, and it stays stable while the service is down (the last metrics are kept)."""
+        live = ((metrics or {}).get("live") or {}).get("slots") or {}
+        history = ((metrics or {}).get("history") or {}).get("slot_tok_s") or []
+        for value in (live.get("total") if isinstance(live, dict) else None,
+                      (metrics or {}).get("engine", {}).get("batch_slots"),
+                      len(slots) if slots else None, len(history)):
+            try:
+                if value and int(value) >= 1:
+                    return int(value)
+            except (TypeError, ValueError):
+                pass
+        return 4
 
 
 def empty():
@@ -509,11 +527,16 @@ def empty():
             "watchdog": {}, "watchdog_show": watchdog_shown(), "release": {}}
 
 
-def sample(kind="busy"):
-    """A snapshot of the real shape with made-up figures: the --shot preview, the tests."""
+def sample(kind="busy", slot_count=None):
+    """A snapshot of the real shape with made-up figures: the --shot preview, the tests. slot_count fakes
+    a different engine (1, 20, ...); without it, four."""
     now = time.time()
     dice = random.Random(7)                                    # the same wiggles every time
     gb = 2 ** 30
+    try:
+        n = max(int(slot_count or 4), 1)
+    except (TypeError, ValueError):
+        n = 4
 
     def wave(base, amplitude, start=0.0):
         """TREND points rising from `start` to about `base` and wandering there."""
@@ -523,10 +546,15 @@ def sample(kind="busy"):
 
     def request(ago, whole, read, out, index):
         """A finished request: how long it took on the whole, on reading the prompt, and what it wrote."""
-        return {"time": now - ago, "slot": index % 4, "path": apis[index % 3], "output_tokens": out,
+        return {"time": now - ago, "slot": index % n, "path": apis[index % 3], "output_tokens": out,
                 "decode_tok_s": out / max(whole - read, .1), "prompt_tokens": 263177 - index * 21000,
                 "reused": 262965 - index * 21000, "ttft_s": round(read * .4, 2), "prompt_ms": read * 1000,
                 "drafts_offered": out * 2, "drafts_accepted": out, "hit_rate": .59, "duration_s": whole}
+
+    def slot_row(index, state, rate=0.0, prompt=0, done=0, ctx=0):
+        return {"id": index, "state": state, "tok_s": rate,
+                "generated": 547 if state == "decoding" else 0, "max_tokens": 1400 if state == "decoding" else None,
+                "prompt_tokens": prompt, "prefill_done": done, "ctx_used": ctx, "n_ctx": 442368}
 
     rate = [0.0] * 40 + [62, 97, 121, 139, 151, 157, 162, 158, 164, 159, 166, 162, 169, 171, 166, 163, 168, 170, 167, 173]
     quiet = [0.0] * TREND
@@ -546,19 +574,18 @@ def sample(kind="busy"):
                      "last_line": "restart OK: basalt is serving again"},
         "watchdog_show": True,
         "release": {"current": "0.10.0", "commit": "a4cfc94f", "latest": "0.10.0", "checked": now - 7200},
-        "slots": [{"id": 0, "state": "decoding", "tok_s": 166.2, "generated": 547, "max_tokens": 1400,
-                   "prompt_tokens": 263177, "prefill_done": 263177, "ctx_used": 263724, "n_ctx": 442368},
-                  {"id": 1, "state": "prefill", "tok_s": 0.0, "prompt_tokens": 422859, "prefill_done": 204800,
-                   "ctx_used": 204800, "n_ctx": 442368},
-                  {"id": 2, "state": "idle", "tok_s": 0.0, "prompt_tokens": 0, "prefill_done": 0, "ctx_used": 410073,
-                   "n_ctx": 442368},
-                  {"id": 3, "state": "idle", "tok_s": 0.0, "prompt_tokens": 0, "prefill_done": 0, "ctx_used": 0,
-                   "n_ctx": 442368}],
+        "slot_count": n,
+        "slots": [slot_row(0, "decoding", 166.2, 263177, 263177, 263724)]
+                 + ([slot_row(1, "prefill", 0, 422859, 204800, 204800)] if n > 1 else [])
+                 + [slot_row(i, "idle", 0, 0, 0, 410073 if i == 2 else 0) for i in range(2, n)],
         "metrics": {
-            "engine": {"model": "qwen4-35b-a3b", "max_context": 442368, "version": "0.10.0", "commit": "a4cfc94f"},
+            "engine": {"model": "qwen4-35b-a3b", "max_context": 442368, "version": "0.10.0", "commit": "a4cfc94f",
+                       "batch_slots": n},
             "live": {"state": "generating", "tok_s": 166.2, "phase": "answering", "queued": 0,
-                     "slots": {"total": 4, "active": 2}, "kv": {"used_tokens": 587, "capacity_tokens": 412928}},
-            "history": {"tok_s": rate, "prefill_tok_s_mean": quiet, "slot_tok_s": [rate, quiet, quiet, quiet]},
+                     "slots": {"total": n, "active": 2 if n > 1 else 1},
+                     "kv": {"used_tokens": 587, "capacity_tokens": 412928}},
+            "history": {"tok_s": rate, "prefill_tok_s_mean": quiet,
+                        "slot_tok_s": [rate] + [quiet] * (n - 1)},
             "hardware": {"gpus": [{"vram_parts": {"experts": 5.24 * gb, "kv": 0.05 * gb, "other": 5.4 * gb}}]},
             "requests": [request(*length, index) for index, length in enumerate(lengths)],
             "totals": {"since": now - 18 * 86400, "requests": 14334, "prompt": 1117854556, "reused": 1025923477,
@@ -578,16 +605,17 @@ def sample(kind="busy"):
                            "basalt": wave(11.1, .03), "cpu": wave(6, 2)}
         common["metrics"]["live"] = {"state": "idle", "slots": {"total": 4, "active": 0}, "queued": 0,
                                      "kv": {"used_tokens": 0, "capacity_tokens": 417792}}
-        common["metrics"]["history"] = {"tok_s": quiet, "prefill_tok_s_mean": quiet, "slot_tok_s": [quiet] * 4}
-        common["slots"] = [{"id": i, "state": "idle", "tok_s": 0.0, "prompt_tokens": 0, "prefill_done": 0,
-                            "ctx_used": 263724 if i == 0 else 0, "n_ctx": 442368} for i in range(4)]
+        common["metrics"]["history"] = {"tok_s": quiet, "prefill_tok_s_mean": quiet, "slot_tok_s": [quiet] * n}
+        common["slots"] = [slot_row(i, "idle", 0, 0, 0, 263724 if i == 0 else 0) for i in range(n)]
+        common["metrics"]["live"]["slots"] = {"total": n, "active": 0}
         common["status"] = {"busy": False}
     elif kind == "reading":
         common["service"] = "up"
         common["gpu"].update(util=88, power=131.0)
         common["metrics"]["live"].update(state="reading", tok_s=None, phase=None, prefill_tok_s_mean=7742.0,
-                                         slots={"total": 4, "active": 1})
-        common["metrics"]["history"] = {"tok_s": quiet, "prefill_tok_s_mean": wave(7742, 300), "slot_tok_s": [quiet] * 4}
+                                         slots={"total": n, "active": 1})
+        common["metrics"]["history"] = {"tok_s": quiet, "prefill_tok_s_mean": wave(7742, 300),
+                                        "slot_tok_s": [quiet] * n}
         common["slots"][0].update(state="idle", tok_s=0.0)
         common["status"] = {"busy": True, "generated": 0, "prompt_tokens": 422859, "elapsed_s": 27.0, "max_tokens": 45634}
     elif kind == "down":

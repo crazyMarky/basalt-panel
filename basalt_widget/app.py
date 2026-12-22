@@ -183,7 +183,8 @@ class Widget:
     def __init__(self):
         self.settings = load_settings()
         self.mode = self.settings["mode"]
-        self.heights = view.heights()
+        self.heights = view.heights(self.collector.state)
+        self.slot_rows = view.slot_rows(self.collector.state)
         self.collector = Collector()
         try:
             self.collector.state = self.collector.snapshot()    # the first picture is ready when the card appears
@@ -238,6 +239,13 @@ class Widget:
     def paint(self):
         if not self.surface:
             return
+        rows = view.slot_rows(self.collector.state)
+        if rows != self.slot_rows:                     # the engine's slot count changed: grow or shrink the card
+            self.slot_rows = rows
+            self.heights = view.heights(self.collector.state)
+            self.rebuild_surface()
+            rect = self.rect()
+            self.place(*self.inside_work_area(rect.left, rect.top))
         canvas = gdi.Canvas(self.surface, self.scale)
         try:
             _, self.hits = view.draw(canvas, self.collector.state, self.mode, self.heights[self.mode], self.hover)

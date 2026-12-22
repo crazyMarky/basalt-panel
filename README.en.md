@@ -24,8 +24,9 @@ in the right-click menu under 主题 (theme):
   (an amber tag appears when a new version is out)
 - **Live request**: generation speed (tok/s) or prompt-reading speed, a context bar; the detailed
   mode adds the last minute's speed curve
-- **4 slots**: each one reading a prompt (blue), writing a reply (violet) or idle, with per-slot rate
-  charts on one shared scale
+- **Slots**: however many the basalt engine runs (its `batch_slots`) - one to a few dozen; the chips
+  flow four to a row and further rows make the card taller; each shows reading a prompt (blue),
+  writing a reply (violet) or idle, with per-slot rate charts on one shared scale
 - **GPU**: video memory and what is inside it (expert weights / KV cache / the rest), utilization,
   temperature, power, and the last minute's trend
 - **Memory**: physical memory, the basalt processes, CPU, commit charge, and their trend
@@ -109,7 +110,7 @@ That creates a scheduled task named "Basalt Watchdog" (every 5 minutes). Remove 
 
 | data | source |
 |---|---|
-| requests, rates, histories, totals, version, slots | basalt's `/api/state/stream` (falls back to `/metrics` + `/status` while it is down) |
+| requests, rates, histories, totals, version, slots | basalt's `/api/state/stream` (falls back to `/metrics` + `/status` while it is down); the slot count comes from the engine (`live.slots.total` / `engine.batch_slots`) |
 | service state | basalt's `/health` |
 | GPU | NVML from the display driver (nvml.dll), falling back to nvidia-smi |
 | memory, CPU, basalt processes | Windows APIs |
