@@ -10,11 +10,11 @@ import os
 import subprocess
 import sys
 import traceback
-from ctypes import POINTER, byref, c_int, c_size_t, c_ssize_t, c_void_p
+from ctypes import POINTER, byref, c_int, c_size_t, c_ssize_t, c_uint, c_void_p, c_wchar
 from ctypes import wintypes as wt
 from pathlib import Path
 
-from . import collector, gdi, view
+from . import collector, gdi, tasks, tray, version, view
 from .collector import Collector, log
 
 user32 = gdi.user32
@@ -32,7 +32,7 @@ CLASS = "BasaltWidget"
 WM_DESTROY, WM_SYSCOMMAND, WM_TIMER = 0x0002, 0x0112, 0x0113
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_RBUTTONUP = 0x0200, 0x0201, 0x0202, 0x0203, 0x0205
 WM_CAPTURECHANGED, WM_MOUSELEAVE, WM_DPICHANGED, WM_DISPLAYCHANGE = 0x0215, 0x02A3, 0x02E0, 0x007E
-SW_SHOW, SW_SHOWNOACTIVATE = 5, 4
+SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE = 0, 5, 4
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_FRAMECHANGED = 0x0001, 0x0002, 0x0004, 0x0010, 0x0020
 HWND_TOPMOST, HWND_NOTOPMOST = wt.HWND(-1), wt.HWND(-2)
 GWL_EXSTYLE = -20
@@ -45,8 +45,10 @@ TME_LEAVE = 0x00000002
 CS_DBLCLKS = 0x0008
 SC_MAXIMIZE = 0xF030
 MENU_TOPMOST, MENU_AUTOSTART, MENU_WATCHDOG, MENU_CONSOLE, MENU_QUIT = 1, 2, 3, 4, 5
+MENU_NOTIFY, MENU_SHOW, MENU_ABOUT = 6, 7, 8
 MENU_THEME = 100                                           # 100, 101, ... are the theme choices
 MENU_OPACITY = 200                                          # 200, 201, ... are the opacity choices
+WD_INSTALL, WD_RUN, WD_END, WD_REMOVE, WD_LOG = 300, 301, 302, 303, 304
 
 
 class WNDCLASSEXW(ctypes.Structure):
@@ -121,7 +123,7 @@ def load_settings():
     except (OSError, ValueError):
         data = {}
     settings = {"x": None, "y": None, "mode": view.COMPACT, "topmost": True, "opacity": 255,
-                "watchdog_show": True, "theme": view.THEME_NAMES[0][0]}
+                "watchdog_show": True, "notify": True, "theme": view.THEME_NAMES[0][0]}
     settings.update({key: value for key, value in data.items() if key in settings} if isinstance(data, dict) else {})
     if settings["mode"] not in (view.COMPACT, view.DETAILED):
         settings["mode"] = view.COMPACT
@@ -130,6 +132,7 @@ def load_settings():
     if settings["theme"] not in dict(view.THEME_NAMES):
         settings["theme"] = view.THEME_NAMES[0][0]
     settings["watchdog_show"] = bool(settings["watchdog_show"])
+    settings["notify"] = bool(settings["notify"])
     return settings
 
 
@@ -179,11 +182,53 @@ def open_console():
     os.startfile(collector.server_url() + "/")
 
 
+def announce(title, body):
+    """A balloon on the running widget's tray icon, from another process: the maintenance rounds and the
+    command line can say something without owning the card. Returns whether there was a card to say it on."""
+    hwnd = user32.FindWindowW(CLASS, None)
+    if not hwnd:
+        return False
+    return tray.Tray(hwnd, ICON).balloon(title, body)
+
+
+def open_file(path):
+    """Show a file with whatever Windows is set up for it."""
+    try:
+        os.startfile(str(path))
+    except OSError:
+        log(f"cannot open {path}")
+
+
+def copy_text(text):
+    """The clipboard as Unicode text: the 关于 item puts its lines there so a version report can be pasted
+    anywhere. Returns whether it landed."""
+    kernel32.GlobalAlloc.argtypes, kernel32.GlobalAlloc.restype = [c_uint, c_size_t], c_void_p
+    kernel32.GlobalLock.argtypes, kernel32.GlobalLock.restype = [c_void_p], c_void_p
+    kernel32.GlobalFree.argtypes = [c_void_p]
+    user32.SetClipboardData.argtypes, user32.SetClipboardData.restype = [wt.UINT, c_void_p], c_void_p
+    handle = kernel32.GlobalAlloc(0x0042, (len(text) + 1) * 2)             # GMEM_MOVEABLE | GMEM_ZEROINIT
+    if not handle:
+        return False
+    ctypes.cast(kernel32.GlobalLock(handle), POINTER(c_wchar * (len(text) + 1))).contents.value = text
+    kernel32.GlobalUnlock(handle)
+    if not user32.OpenClipboard(None):
+        kernel32.GlobalFree(handle)
+        return False
+    user32.EmptyClipboard()
+    user32.SetClipboardData(13, handle)                                    # CF_UNICODETEXT: the handle is owned
+    user32.CloseClipboard()
+    return True
+
+
 class Widget:
     def __init__(self):
         self.settings = load_settings()
         self.mode = self.settings["mode"]
-        self.collector = Collector()
+        self.detail = None                                   # the request whose details are open
+        self.hidden = False
+        self.pending = []                                    # events that arrived before the tray existed
+        self.tray = None
+        self.collector = Collector(on_event=self.notify)
         try:
             self.collector.state = self.collector.snapshot()    # the first picture is ready when the card appears
         except Exception:                                         # the card comes up with dashes all the same
@@ -248,7 +293,8 @@ class Widget:
             self.place(*self.inside_work_area(rect.left, rect.top))
         canvas = gdi.Canvas(self.surface, self.scale)
         try:
-            _, self.hits = view.draw(canvas, self.collector.state, self.mode, self.heights[self.mode], self.hover)
+            _, self.hits = view.draw(canvas, self.collector.state, self.mode, self.heights[self.mode],
+                                     self.hover, detail=self.detail)
         finally:
             canvas.close()
         self.painted = self.collector.state
@@ -300,7 +346,7 @@ class Widget:
         self.rebuild_surface()
         y = bottom - self.height if bottom + 24 >= work.bottom else rect.top   # on the taskbar: grow upwards
         self.place(*self.inside_work_area(rect.left, y))
-        self.hover = None
+        self.hover = self.detail = None
         self.paint()
         self.save_position()
 
@@ -310,38 +356,102 @@ class Widget:
                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
         save_settings(self.settings)
 
-    def popup_menu(self, x, y):
-        """The menu at the mouse (client pixels). A menu closes on a click outside only while its owner is in the
-        foreground, and this window never is: the no-activate style comes off for the moment and goes back on."""
-        menu, opacity, themes = user32.CreatePopupMenu(), user32.CreatePopupMenu(), user32.CreatePopupMenu()
+    def popup_menu(self, x, y, client=True):
+        """The menu at the mouse: client pixels from the card, screen pixels from the tray. A menu closes on a
+        click outside only while its owner is in the foreground, and this window never is: the no-activate
+        style comes off for the moment and goes back on."""
+        menu = user32.CreatePopupMenu()
+        themes, opacity, guard = (user32.CreatePopupMenu() for _ in range(3))
         flag = lambda on: MF_CHECKED if on else MF_STRING
+        if not client:
+            user32.AppendMenuW(menu, MF_STRING, MENU_SHOW, "显示卡片" if self.hidden else "隐藏卡片")
+            user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, flag(self.settings["topmost"]), MENU_TOPMOST, "置顶显示")
         user32.AppendMenuW(menu, flag(STARTUP_SHORTCUT.exists()), MENU_AUTOSTART, "登录时自动启动")
-        user32.AppendMenuW(menu, flag(self.settings["watchdog_show"]), MENU_WATCHDOG, "看门狗状态")
+        user32.AppendMenuW(menu, flag(self.settings["watchdog_show"]), MENU_WATCHDOG, "显示看门狗面板")
+        user32.AppendMenuW(menu, flag(self.settings["notify"]), MENU_NOTIFY, "事件通知")
         for index, (key, label) in enumerate(view.THEME_NAMES):
             user32.AppendMenuW(themes, flag(self.settings["theme"] == key), MENU_THEME + index, label)
         user32.AppendMenuW(menu, MF_POPUP, themes, "主题")
         for index, (value, label) in enumerate(OPACITIES):
             user32.AppendMenuW(opacity, flag(self.settings["opacity"] == value), MENU_OPACITY + index, label)
         user32.AppendMenuW(menu, MF_POPUP, opacity, "透明度")
+        state = tasks.status()
+        user32.AppendMenuW(guard, MF_STRING, WD_INSTALL,
+                           "重新安装看门狗" if state["installed"] else "安装看门狗（每 5 分钟）")
+        user32.AppendMenuW(guard, MF_STRING, WD_RUN, "立即巡检")
+        user32.AppendMenuW(guard, MF_STRING, WD_END, "停止本次运行")
+        user32.AppendMenuW(guard, MF_STRING, WD_REMOVE, "卸载看门狗")
+        user32.AppendMenuW(guard, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(guard, MF_STRING, WD_LOG, "打开看门狗日志")
+        user32.AppendMenuW(menu, MF_POPUP, guard, "看门狗")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, MENU_CONSOLE, "打开 basalt 控制台")
+        user32.AppendMenuW(menu, MF_STRING, MENU_ABOUT, f"关于 · v{version.VERSION}")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, MENU_QUIT, "退出小组件")
 
         style = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
         user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style & ~WS_EX_NOACTIVATE)
         point = wt.POINT(x, y)
-        user32.ClientToScreen(self.hwnd, byref(point))
+        if client:
+            user32.ClientToScreen(self.hwnd, byref(point))
         user32.SetForegroundWindow(self.hwnd)
         command = user32.TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, point.x, point.y, 0, self.hwnd, None)
         user32.PostMessageW(self.hwnd, 0, 0, 0)                 # WM_NULL: what a menu wants after it closes
         user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style)
-        user32.SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+        user32.SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+        for submenu in (themes, opacity, guard):
+            user32.DestroyMenu(submenu)
         user32.DestroyMenu(menu)
-        user32.DestroyMenu(opacity)
-        user32.DestroyMenu(themes)
         self.run_command(command)
+
+    # ---- the tray -------------------------------------------------------------------------------
+    def tray_message(self, lparam):
+        """What the tray icon asked for: a left-click shows or hides the card, a right-click opens the menu
+        the card has."""
+        if lparam == tray.WM_LBUTTONUP:
+            self.toggle_visible()
+        elif lparam == tray.WM_RBUTTONUP:
+            x, y = tray.cursor()
+            self.popup_menu(x, y, client=False)
+
+    def toggle_visible(self):
+        self.hidden = not self.hidden
+        user32.ShowWindow(self.hwnd, SW_HIDE if self.hidden else SW_SHOWNOACTIVATE)
+
+    def notify(self, title, body):
+        """A balloon in the tray. The collector starts before the window exists, so what it has to say in
+        the meantime waits here and is raised once the tray is up."""
+        if self.tray is not None:
+            self.tray.balloon(title, body)
+        else:
+            self.pending.append((title, body))
+
+    # ---- the watchdog's scheduled task ------------------------------------------------------------
+    def watchdog_task(self, what, action):
+        """One of the watchdog's task actions, and a balloon saying what came of it."""
+        try:
+            ok, output = action()
+        except (OSError, subprocess.SubprocessError) as e:
+            ok, output = False, repr(e)
+        log(f"watchdog {what}: {'ok' if ok else 'failed'} - {output[:200]}")
+        self.notify("看门狗 · " + what if ok else "看门狗" + what + "失败", output[:200])
+
+    def install_watchdog(self):
+        script = collector.watchdog_script()
+        installer = script.with_name("install-watchdog.ps1")
+        basalt_dir = collector.basalt_dir()
+        if not installer.exists():
+            self.notify("看门狗安装失败", f"找不到 {installer}")
+            return
+        if not basalt_dir:
+            self.notify("看门狗安装失败", "在 settings.json 里设置 basalt_dir（basalt 的部署目录）")
+            return
+        ok, output = tasks.install(script, installer, basalt_dir, collector.server_url(),
+                                   Path(collector.watchdog_paths()[0]).parent)
+        log(f"watchdog install: {'ok' if ok else 'failed'} - {output[:300]}")
+        self.notify("看门狗已安装" if ok else "看门狗安装失败", output[:220])
 
     def run_command(self, command):
         if command == MENU_TOPMOST:
@@ -353,6 +463,26 @@ class Widget:
             self.settings["watchdog_show"] = not self.settings["watchdog_show"]
             save_settings(self.settings)                       # the collector re-reads the file within a second
             self.paint()
+        elif command == MENU_NOTIFY:
+            self.settings["notify"] = not self.settings["notify"]
+            save_settings(self.settings)
+        elif command == MENU_SHOW:
+            self.toggle_visible()
+        elif command == MENU_ABOUT:
+            running = (((self.collector.state or {}).get("metrics") or {}).get("engine") or {}).get("version")
+            lines = version.about(running)
+            copy_text("\n".join(lines))
+            self.notify(f"basalt 小组件 v{version.VERSION}", "\n".join(lines))
+        elif command == WD_INSTALL:
+            self.install_watchdog()
+        elif command == WD_RUN:
+            self.watchdog_task("立即巡检", tasks.run_now)
+        elif command == WD_END:
+            self.watchdog_task("停止本次运行", tasks.end)
+        elif command == WD_REMOVE:
+            self.watchdog_task("卸载看门狗", tasks.remove)
+        elif command == WD_LOG:
+            open_file(collector.watchdog_paths()[0])
         elif MENU_THEME <= command < MENU_THEME + len(view.THEME_NAMES):
             self.settings["theme"] = view.THEME_NAMES[command - MENU_THEME][0]
             save_settings(self.settings)
@@ -412,6 +542,9 @@ class Widget:
                     self.switch_mode()
                 elif name == "console":
                     open_console()
+                elif name and name.startswith("req:"):        # a request bar, or the way back from its detail
+                    self.detail = None if name == "req:back" else name[4:]
+                    self.paint()
                 return 0
             if msg == WM_CAPTURECHANGED:                          # the capture was taken away mid-drag
                 self.drag = None
@@ -419,6 +552,9 @@ class Widget:
             if msg == WM_RBUTTONUP:
                 point = self.client(lparam)
                 self.popup_menu(point.x, point.y)
+                return 0
+            if msg == tray.WM_TRAY:
+                self.tray_message(lparam)
                 return 0
             if msg == WM_TIMER:
                 if self.painted is not self.collector.state:     # only when a new snapshot came in
@@ -439,6 +575,8 @@ class Widget:
                 return 0
             if msg == WM_DESTROY:
                 self.save_position()
+                if self.tray:
+                    self.tray.remove()
                 user32.PostQuitMessage(0)
                 return 0
         except Exception:                                         # a failed message must not take the window down
@@ -468,6 +606,12 @@ class Widget:
         if x is None or y is None:                                # first time: the top-right corner, above the taskbar
             x, y = work.right - self.width - 16, work.top + 16
         self.place(*self.inside_work_area(x, y))
+        icon = tray.Tray(self.hwnd, ICON)
+        icon.add()
+        self.tray = icon
+        for title, body in self.pending:                       # what happened while the window came up
+            self.tray.balloon(title, body)
+        self.pending.clear()
         # The snapshot is replaced whenever basalt pushes a frame (at least once a second, at once when a
         # request changes phase); this only decides how soon after that the card is repainted.
         user32.SetTimer(self.hwnd, 1, 100, None)

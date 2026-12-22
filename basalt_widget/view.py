@@ -165,6 +165,7 @@ def hms(seconds):
 
 
 PHASES = {"answering": "生成回答", "thinking": "思考中", "tool call complete": "工具调用完成", "loading": "加载中"}
+WEEKDAYS = "一二三四五六日"                               # tm_wday: Monday is 0
 
 
 def request(st, now):
@@ -257,13 +258,14 @@ def slot_value(state, rate, row):
 class Card:
     """One frame: the cursor walks down the card, each block draws itself and leaves the cursor below it."""
 
-    def __init__(self, cv, st, mode, hover=None, now=None):
+    def __init__(self, cv, st, mode, hover=None, now=None, detail=None):
         self.cv, self.st, self.mode, self.hover = cv, st, mode, hover
         self.now = now or time.time()
         self.req = request(st, self.now)
         self.wd = st.get("watchdog") or {}
         self.wd_on = st.get("watchdog_show", True)             # the watchdog panel can be switched off
         self.rel = st.get("release") or {}
+        self.detail = detail                                   # the request whose details are open, or None
         self.y = 18.0
         self.hits = {}
         try:
@@ -332,6 +334,16 @@ class Card:
             if value is not None:
                 runs.append(run(value, BODY, colour or TEXT, SEMIBOLD))
             self.cv.text(X0 + index * CW / 3, self.y, runs)
+
+    def pairs(self, items, rows=8, columns=2, line=13):
+        """Label and value pairs in a grid, `columns` to a line. The room taken is the size of the block,
+        not of the content: a detail opened in place of a chart leaves the card exactly as tall as it was."""
+        cv = self.cv
+        for index, (label, value) in enumerate(items[:rows * columns]):
+            row, column = divmod(index, columns)
+            cv.text(X0 + column * CW / columns, self.y + row * line,
+                    [run(label + " ", LABEL, muted(.6)), run(value, LABEL, TEXT, SEMIBOLD)])
+        self.y += rows * line + 10
 
     def tiles(self, items, height=44):
         """Numbers over their captions, side by side. [(value, caption, colour)]."""
@@ -659,15 +671,20 @@ class Card:
     def request_bars(self):
         """The last requests as bars: the time reading the prompt and the time writing the reply, longest
         first in time (newest at the bottom), on a square-root scale: a request that reads a 400K prompt
-        takes minutes, one that does not takes seconds."""
-        cv = self.cv
-        self.section("最近请求", [run("用时 · 秒", LABEL, FAINT)], legend=(("读入", BLUE), ("生成", VIOLET_LIGHT)))
-        rows, thick, room = 8, 7, CW - 46
+        takes minutes, one that does not takes seconds. Clicking a bar opens that request in full."""
+        cv, rows = self.cv, 8
         requests = self.req["recent"][:rows][::-1]
+        opened = self._opened(requests)
+        if opened is not None:
+            self.request_detail(opened)
+            return
+        self.section("最近请求", [run("点击看明细", LABEL, FAINT)], legend=(("读入", BLUE), ("生成", VIOLET_LIGHT)))
+        thick, room = 7, CW - 46
         longest = max([(r.get("duration_s") or 0) for r in requests] + [1.0])
         for index in range(rows):
             top = self.y + index * 13 + 3
-            cv.fill_round(X0, top, room, thick, 3.5, PANEL)
+            cv.fill_round(X0, top, room, thick, 3.5, HAIRLINE if self.hover == f"req:{index}" else PANEL)
+            self.hits[f"req:{index}"] = (X0, top - 3, CW, 13)
             if index >= len(requests):
                 continue
             whole = requests[index].get("duration_s") or 0
@@ -679,6 +696,49 @@ class Card:
                 cv.fill_round(X0 + a, top, max(b - a, 3), thick, 3.5, fade(VIOLET_LIGHT, .9))
             cv.text(X1, top - 3, [run(f"{whole:.1f}" if whole < 10 else f"{whole:.0f}", LABEL, MUTED)], align="right")
         self.y += rows * 13 + 10
+
+    def _opened(self, requests):
+        """The request whose details are open: one of the bars on the card, or one history.sqlite3 kept
+        after basalt's own window (ten requests) had rotated past it."""
+        if not self.detail:
+            return None
+        for row in list(requests) + list((self.st.get("history") or {}).get("recent") or []):
+            if str(row.get("id")) == str(self.detail):
+                return row
+        return None
+
+    def request_detail(self, req):
+        """One request in full: what it cost, how fast it went, and what the speculative decoding made of
+        it. The 返回 button sits where the bars' caption was, and the block is the same size as the bars."""
+        cv = self.cv
+        top = self.y
+        back = TEXT if self.hover == "req:back" else MUTED
+        self.section(f"请求明细 {req.get('id') or ''}", [run("返回", BODY, back)])
+        width = cv.width([run("返回", BODY, back)])
+        self.hits["req:back"] = (X1 - width - 9, top + 7, width + 18, cv.line_height(BODY) + 8)
+
+        def measure(value, suffix, digits=1):
+            return f"{value:.{digits}f}{suffix}" if value is not None else "—"
+
+        offered = req.get("drafts_offered")
+        self.pairs([
+            ("时间", clock(req["time"]) if req.get("time") else "—"),
+            ("槽", f"s{req['slot']}" if req.get("slot") is not None else "—"),
+            ("接口", req.get("path") or "—"),
+            ("结束", req.get("finish") or "—"),
+            ("总用时", measure(req.get("duration_s"), " 秒")),
+            ("读入", measure((req.get("prompt_ms") or 0) / 1000, " 秒")),
+            ("提示", f"{toks(req.get('prompt_tokens'))} tok"),
+            ("复用", f"{toks(req.get('reused'))} tok"),
+            ("命中率", measure(100 * req.get("hit_rate"), "%") if req.get("hit_rate") is not None else "—"),
+            ("输出", f"{toks(req.get('output_tokens'))} tok"),
+            ("生成", measure(req.get("decode_tok_s"), " tok/s", 0)),
+            ("首字延迟", measure(req.get("ttft_s"), " 秒", 2)),
+            ("草稿接受", f"{req.get('drafts_accepted') or 0:,} / {offered:,}" if offered else "—"),
+            ("接受率", measure(100 * req.get("drafts_accepted") / offered, "%") if offered else "—"),
+            ("草稿长度", measure(req.get("draft_len"), "", 2)),
+            ("PCIe / SSD", f"{req.get('pcie_share') or 0:.0%} / {req.get('ssd_share') or 0:.0%}"),
+        ])
 
     def totals(self):
         """Since the counters began: four numbers, then how the time went between reading and writing."""
@@ -701,6 +761,77 @@ class Card:
             cv.restore(state)
             self.legend(X0, self.y, [(f"读入 {read:.1f} 小时", BLUE), (f"生成 {written:.1f} 小时", VIOLET_LIGHT)])
         self.y += self.cv.line_height(LABEL) + 12
+
+    def today(self):
+        """What the widget remembered: today's counters and the last seven days. basalt keeps its own only
+        since the server started, and only the last ten requests; history.sqlite3 keeps these."""
+        cv = self.cv
+        history = self.st.get("history") or {}
+        day = history.get("today") or {}
+        drafts = day.get("drafts") or {}
+        prices = history.get("prices") or (0, 0)
+        reuse, accepted = day.get("reuse"), drafts.get("rate")
+        parts = [f"复用 {reuse:.1%}" if reuse is not None else "复用 —",
+                 f"草稿接受 {accepted:.1%}" if accepted is not None else "草稿接受 —"]
+        title = "今日 · 近 7 天"
+        room = CW - cv.width([run(title, LABEL, DIM)]) - 14               # the title is on the left
+        while len(parts) > 1 and cv.width([run(" · ".join(parts), LABEL, FAINT)]) > room:
+            parts.pop()                                                   # the least important goes first
+        self.section(title, [run(" · ".join(parts), LABEL, FAINT)])
+        cost = day.get("cost")
+        self.tiles([(count(day.get("requests")), "今日请求", TEXT),
+                    (toks(day.get("prompt")), "今日输入 tok", TEXT),
+                    (toks(day.get("written")), "今日输出 tok", TEXT),
+                    (f"${cost:,.2f}" if cost is not None else "—", "今日成本",
+                     GREEN_TEXT if cost is not None else None)], height=42)
+        self.week_chart(history.get("week") or [], bool(day.get("priced")))
+
+    def week_chart(self, week, priced=False):
+        """The last seven days as stacked bars: the tokens the cache already held (teal) under the ones it
+        did not (blue), today's bar in full colour. basalt's own history is a minute long; this is the
+        widget's, and it outlives both the server and the widget being restarted."""
+        cv = self.cv
+        top, height = self.y, 34
+        rows = [row for row in week if isinstance(row, dict)][-7:]
+        cv.fill_round(X0, top, CW, height, 8, PANEL)
+        cv.line(X0 + 8, top + height / 2, X1 - 8, top + height / 2, GRID)
+        peak = max([max(row.get("prompt") or 0 for row in rows)] + [1]) if rows else 0
+        if rows:
+            slot, usable = CW / len(rows), height - 8
+            bar = min(slot - 16, 26)
+            for index, row in enumerate(rows):
+                x = X0 + index * slot + (slot - bar) / 2
+                held = min(row.get("reused") or 0, peak) / peak * usable
+                fresh = min(max((row.get("prompt") or 0) - (row.get("reused") or 0), 0), peak) / peak * usable
+                today = bool(row.get("today"))
+                if held > 0:
+                    cv.fill_round(x, top + height - 4 - held, bar, held, 3, TEAL if today else fade(TEAL, .5))
+                if fresh > 0:                                       # a sliver of new tokens still gets seen
+                    fresh = max(fresh, 3.0)
+                    cv.fill_round(x, top + height - 4 - held - fresh, bar, fresh, 3,
+                                  BLUE_LIGHT if today else fade(BLUE, .55))
+        else:
+            cv.text(X0 + 10, top + 11, [run("历史从今日开始积累", LABEL, FAINT)])
+        self.y = top + height + 5
+        slot = CW / max(len(rows), 1)
+        for index, row in enumerate(rows):
+            try:
+                stamp = time.mktime(time.strptime(row.get("day") or "", "%Y-%m-%d"))
+                name = WEEKDAYS[time.localtime(stamp).tm_wday]
+            except ValueError:
+                name = "·"
+            today = bool(row.get("today"))
+            runs = [run(name, 9, TEXT, SEMIBOLD)] if today else [run(name, 9, FAINT)]
+            cv.text(X0 + index * slot + slot / 2, self.y, runs, align="center")
+        self.y += cv.line_height(9) + 6
+        legend = [("复用", TEAL), ("新增", BLUE)]
+        x = X0 + self.legend_width(legend) + 10
+        self.legend(X0, self.y, legend)
+        prices = (self.st.get("history") or {}).get("prices") or (0, 0)
+        note = f"峰值 {toks(peak)} tok/日" if peak else "尚无记录"
+        note += f" · 定价 ${prices[0]:g} / ${prices[1]:g} 每百万 tok" if priced else " · 未定价"
+        cv.text(x, self.y, [run(note, LABEL, FAINT)])
+        self.y += cv.line_height(LABEL) + 10
 
     def footer(self):
         cv = self.cv
@@ -734,10 +865,10 @@ class Card:
         self.y += cv.line_height(BODY) + 15
 
 
-def draw(cv, st, mode, height=None, hover=None, now=None):
+def draw(cv, st, mode, height=None, hover=None, now=None, detail=None):
     """The whole card. height is the size the window was given (the clip and the background are cut to it);
     without it the card is drawn full length and only its height is wanted. Returns (height, buttons).
-    The snapshot's "theme" chooses the palette."""
+    The snapshot's "theme" chooses the palette; "detail" is the request whose details are open."""
     apply_theme(st.get("theme") if isinstance(st, dict) else None)
     height = height or TALL
     cv.clip_round(0, 0, W, height, RADIUS)
@@ -746,7 +877,7 @@ def draw(cv, st, mode, height=None, hover=None, now=None):
     cv.glow(W * .86, -30, 300, GLOW_BLUE, .85)
     cv.glow(W * .08, height * .78, 300, GLOW_VIOLET, .9)
     cv.stroke_round(.5, .5, W - 1, height - 1, RADIUS, HAIRLINE)
-    card = Card(cv, st, mode, hover, now)
+    card = Card(cv, st, mode, hover, now, detail)
     card.header()
     card.speed()
     card.slots()
@@ -755,6 +886,7 @@ def draw(cv, st, mode, height=None, hover=None, now=None):
     if mode == DETAILED:
         card.request_bars()
         card.totals()
+        card.today()
     card.footer()
     cv.unclip()
     return math.ceil(card.y), card.hits

@@ -13,6 +13,12 @@ one core) that **needs nothing beyond the Python standard library**.
 
 *(the screenshots are rendered from the built-in sample data, not from a real session)*
 
+In the detailed mode, clicking a request bar opens that request in full - time to first token, draft
+acceptance, cache hit rate and the rest - in exactly the room the bars take, so the card never changes
+size under you:
+
+![request detail](preview/detail.png)
+
 Besides the deep navy there is a pure black theme (OLED friendly) and a paper light one; switch them
 in the right-click menu under 主题 (theme):
 
@@ -33,9 +39,17 @@ in the right-click menu under 主题 (theme):
   temperature, power, and the last minute's trend
 - **Memory**: physical memory, the basalt processes, CPU, commit charge, and their trend
 - **Recent requests**: the last 8 as bars - blue for the time spent reading the prompt, violet for
-  writing the reply
+  writing the reply; **click a bar** for that request's full record
 - **Totals**: request count, input tokens, cache reuse, uptime
-- **Watchdog** (optional, see below): guard state, last patrol, interventions today
+- **Today and the last 7 days**: today's requests, input and output tokens and cost, plus a stacked
+  chart of the week (cache reuse against new tokens, today highlighted). The data lives in the
+  widget's own `history.sqlite3` and survives restarts of both basalt and the widget - basalt's own
+  counters start at the server's start and its request window holds ten
+- **Watchdog** (optional, see below): guard state, last patrol, interventions today; the menu can
+  install, patrol, stop and remove it
+- **Tray**: an icon in the notification area - left-click hides or shows the card, right-click opens
+  the same menu; the service coming back, the watchdog restarting it, a newer basalt, or video memory
+  and temperature crossing their thresholds raise a balloon that never takes the focus
 
 The data comes mainly from the console's state stream (`/api/state/stream`, one persistent
 connection): pushed **at least once a second, and at once whenever a request changes phase** - so the
@@ -66,7 +80,11 @@ It appears at the top-right of the primary screen; right-click it and tick "登�
 | drag the header | move the card (the position is remembered) |
 | the 详细/收起 button, or double-click the header | switch compact / detailed mode |
 | the ✕ in the corner | close |
-| right-click | menu: keep on top, sign-in autostart, **watchdog panel** (a toggle), **theme** (dark / black / light), **opacity** (5 levels), open the basalt console, quit |
+| click a request bar (detailed) | open that request's full record; 返回 closes it |
+| right-click | menu: keep on top, sign-in autostart, watchdog panel, event notifications, **theme** (dark / black / light), **opacity** (5 levels), **watchdog** (install / patrol now / stop this run / remove / open the log), open the basalt console, about, quit |
+| the tray icon, left / right | hide or show the card; the same menu, plus show / hide |
+
+The tray icon may sit in the taskbar's "^" overflow; drag it out to keep it visible.
 
 The interface language is Chinese; the states read 运行中 (running), 加载中 (loading), 已停止 (stopped).
 
@@ -82,11 +100,33 @@ they take effect without a restart:
 | `opacity` | `255` | the card's opacity (255 = opaque; 5 levels in the menu) |
 | `watchdog_show` | `true` | whether the watchdog panel is shown (also in the right-click menu) |
 | `release_check` | `true` | whether to check GitHub for a newer release (off: the card shows only the running version and never touches the network) |
+| `notify` | `true` | the tray's balloons (see below); also a menu toggle |
+| `alert_vram` | `95` | the video-memory share, in percent, that raises a balloon (at most once every half hour) |
+| `alert_temp` | `80` | the GPU temperature, in °C, that raises a balloon |
+| `cost_in` | (none) | the price of a million input tokens in US dollars, for "today's cost"; basalt's own price wins when it has one |
+| `cost_out` | (none) | the price of a million output tokens; same |
+| `history_keep` | `90` | how many days `history.sqlite3` keeps |
+| `basalt_dir` | (none) | where basalt is deployed; the menu's watchdog install asks for it |
+| `watchdog_script` | `<widget folder>\watchdog\watchdog.ps1` | the watchdog script's path |
 | `watchdog_log` | `<widget folder>\watchdog\watchdog.log` | where the watchdog's log lives (see below) |
 | `watchdog_heartbeat` | `<widget folder>\watchdog\watchdog.heartbeat` | where the watchdog's heartbeat lives |
 
 Without a watchdog installed the panel simply says 未运行 (not running) - that is perfectly normal;
 the watchdog is optional.
+
+## History, cost and notifications
+
+- **History**: basalt's counters start at the server's start and its request window holds ten. The
+  widget folds its counters into `history.sqlite3` every five seconds and keeps every request it saw,
+  so "today and the last 7 days" outlive restarts of both. Delete the file to start over; the first
+  day is counted from the moment the widget is installed.
+- **Cost**: the file holds raw counters, so **changing the price re-prices the whole history** on the
+  next read. The formula is basalt's own: a prompt splits into cache writes and cache hits at the
+  input price, and what was written at the output price. With no price set the tile shows a dash.
+- **Notifications**: the service coming back from a stop, the model finishing its load, the watchdog
+  restarting basalt, a newer basalt on GitHub, video memory or temperature crossing their thresholds -
+  each is a balloon in the tray, never stealing the focus. From the command line:
+  `python -m basalt_widget --notify TITLE BODY`.
 
 ## The watchdog (optional)
 
@@ -98,7 +138,9 @@ every run writes a heartbeat file the widget reads. To stand it down on purpose,
 `logs\watchdog.pause` file (it resumes watching after 2 h).
 
 Installing it is up to you - **without it, everything else on the card works exactly the same**.
-Install (elevated PowerShell):
+Either from the menu - 看门狗 → 安装看门狗, which uses `basalt_dir` and `watchdog_script` from
+settings.json and tells you the result in a balloon (the same submenu patrols, stops, removes and
+opens the log) - or by hand (elevated PowerShell):
 
 ```powershell
 cd watchdog
@@ -107,6 +149,13 @@ powershell -ExecutionPolicy Bypass -File install-watchdog.ps1 -BasaltDir D:\basa
 
 That creates a scheduled task named "Basalt Watchdog" (every 5 minutes). Remove it with
 `schtasks /delete /tn "Basalt Watchdog" /f`.
+
+## Versions
+
+The first two numbers are basalt's: a panel built for basalt 0.10.x is released as 0.10.x, and when
+basalt moves to 0.11 the panel moves to 0.11.0. The last number is the panel's own (0.10.1, 0.10.2 …).
+`python -m basalt_widget --version` prints the running version and the basalt series it follows; the
+menu's 关于 puts the same two lines, with the repository address, on the clipboard and in a balloon.
 
 ## Data sources and privacy
 
@@ -117,6 +166,7 @@ That creates a scheduled task named "Basalt Watchdog" (every 5 minutes). Remove 
 | GPU | NVML from the display driver (nvml.dll), falling back to nvidia-smi |
 | memory, CPU, basalt processes | Windows APIs |
 | newest release | the GitHub API (every 6 h, cached in a local `release.json`) |
+| today and the last 7 days, request records | the widget's own `history.sqlite3` (sqlite3 from the standard library) |
 
 - **Nothing is uploaded anywhere**: every number comes from the local basalt endpoints and Windows
   APIs; the only request that leaves the machine asks GitHub for the newest release (set

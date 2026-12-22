@@ -1,14 +1,14 @@
 """The snapshot the card shows. basalt's state arrives on its own state stream (the whole of it, pushed at
 least once a second), with /health asked once a second beside it; the graphics card comes through NVML;
 memory, CPU and the basalt processes through the Windows APIs; the watchdog's heartbeat and log are read;
-and the newest basalt release is asked on GitHub every six hours.
+the newest basalt release is asked on GitHub every six hours; and what has happened since the widget was
+last run is read back from history.sqlite3 (store.py).
 Every source stands alone: when one fails the others still answer and its figures show a dash.
 """
 
 import ctypes
 import http.client
 import json
-import math
 import random
 import subprocess
 import threading
@@ -19,6 +19,9 @@ from ctypes import POINTER, byref, c_int, c_size_t, c_uint, c_ulonglong, c_void_
 from ctypes import wintypes as wt
 from pathlib import Path
 
+from . import version
+from .store import History
+
 APP_DIR = Path(__file__).resolve().parent.parent
 LOG = APP_DIR / "basalt-widget.log"
 RELEASE_CACHE = APP_DIR / "release.json"
@@ -26,12 +29,16 @@ SETTINGS = APP_DIR / "settings.json"
 RELEASES = "https://api.github.com/repos/jesdga95/basalt/releases/latest"
 TREND = 60                                                  # samples of the hardware figures kept for the charts:
                                                             # one a second, the last minute (as basalt's own history)
+WEEK = 7                                                    # days the history section charts
 
 # What settings.json may hold for this module (besides the window's keys): the server's address, whether the
-# watchdog panel is shown at all, whether the newest-release check runs, and where the watchdog writes.
-# All optional; these are the defaults.
+# watchdog panel is shown at all, whether the newest-release check runs, where the watchdog writes, what the
+# tokens are priced at, and what the tray says out loud. All optional; these are the defaults.
 DEFAULTS = {"server": "http://127.0.0.1:8080", "watchdog_show": True, "release_check": True,
-            "theme": "dark", "watchdog_log": None, "watchdog_heartbeat": None}
+            "theme": "dark", "watchdog_log": None, "watchdog_heartbeat": None,
+            "cost_in": None, "cost_out": None,             # US dollars per million tokens, for the card's cost
+            "notify": True, "alert_vram": 95, "alert_temp": 80,
+            "history_keep": 90, "basalt_dir": None, "watchdog_script": None}
 
 _settings, _settings_stamp = {}, None
 
@@ -69,8 +76,50 @@ def watchdog_paths():
             Path(heartbeat) if heartbeat else APP_DIR / "watchdog" / "watchdog.heartbeat")
 
 
+def watchdog_script():
+    """The watchdog's script: settings.json's watchdog_script, else the copy beside the package (the
+    layout the repository ships). The widget installs the task from it; it does not run it itself."""
+    path = read_settings().get("watchdog_script") or DEFAULTS["watchdog_script"]
+    return Path(path) if path else APP_DIR / "watchdog" / "watchdog.ps1"
+
+
+def basalt_dir():
+    """Where basalt is deployed: the directory the watchdog restarts through _script/stop_server.sh and
+    start_server.sh. Nothing is guessed - without it the menu says so."""
+    path = read_settings().get("basalt_dir") or DEFAULTS["basalt_dir"]
+    return Path(path) if path else None
+
+
 def watchdog_shown():
     return bool(read_settings().get("watchdog_show", DEFAULTS["watchdog_show"]))
+
+
+def setting_number(key, default):
+    """A number from settings.json: the default when the key is missing or is not a number."""
+    try:
+        return float(read_settings().get(key, default))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def notify_on():
+    """Whether the tray speaks up about what happens (settings.json's "notify")."""
+    return bool(read_settings().get("notify", DEFAULTS["notify"]))
+
+
+def alert_vram():
+    """The video-memory share, in percent, that raises a balloon."""
+    return setting_number("alert_vram", DEFAULTS["alert_vram"])
+
+
+def alert_temp():
+    """The GPU temperature, in °C, that raises a balloon."""
+    return setting_number("alert_temp", DEFAULTS["alert_temp"])
+
+
+def keep_days():
+    """How many days of history history.sqlite3 keeps."""
+    return int(setting_number("history_keep", DEFAULTS["history_keep"]))
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 psapi = ctypes.WinDLL("psapi", use_last_error=True)
@@ -423,16 +472,21 @@ class Collector(threading.Thread):
     basalt's stream pushes a frame (so the card moves when basalt does, not when a timer says so)."""
 
     INTERVAL = 1
+    HISTORY_EVERY = 5                                         # seconds between folding basalt's counters in
 
-    def __init__(self):
+    def __init__(self, on_event=None):
         super().__init__(name="collector", daemon=True)
         self.basalt, self.gpu, self.cpu, self.release = Basalt(), Gpu(), Cpu(), Release()
         self.stream = StateStream(on_frame=self.refresh)
-        self.stream.start()
+        self.history = History(keep=keep_days())
+        self.on_event = on_event                              # (title, body): the tray's balloon
         self.state = {}
         self.measured = {}                                    # the figures this process measures, as last measured
         self.service, self.health = "down", None
         self.trend = {key: deque(maxlen=TREND) for key in ("util", "power", "temp", "ram", "basalt", "cpu")}
+        self.remembered, self.alerts = 0.0, {}                # when the history was last fed; the alert cooldowns
+        self.seen = {"service": None, "watchdog": None}       # what happened since the last second
+        self.stream.start()                                   # last: a frame may arrive at any moment
 
     def run(self):
         while True:
@@ -462,10 +516,101 @@ class Collector(threading.Thread):
                            ("basalt", procs and procs["working_set"] / 2 ** 30), ("cpu", cpu)):
             self.trend[key].append(value)
         self.measured = {"gpu": gpu, "mem": mem, "cpu": cpu, "procs": procs,
-                         "watchdog": guarded(lambda: watchdog(now), {}, "看门狗") if watchdog_shown() else {},
+                         "watchdog": guarded(lambda: watchdog(now), {}, "看门狗"),
                          "watchdog_show": watchdog_shown(),
                          "theme": read_settings().get("theme")}   # the view picks its palette by this
+        self._events(now, gpu)
         return self.compose()
+
+    def _events(self, now, gpu):
+        """What happened in the last second: the service came or went, the watchdog restarted it, a newer
+        basalt is out, or a figure crossed the line settings.json draws. Each one is a balloon in the tray."""
+        if self.seen["service"] is None:
+            self.seen["service"] = self.service               # the first look is the state, not an event
+        elif self.service != self.seen["service"]:
+            before, self.seen["service"] = self.seen["service"], self.service
+            if self.service == "up" and before == "loading":
+                self._notify("模型加载完成", "basalt 可以用了")
+            elif self.service == "up" and before in ("down", "error"):
+                self._notify("basalt 已恢复", "服务重新开始响应，可以用了")
+            elif self.service in ("down", "error"):
+                self._notify("basalt 无响应",
+                             "看门狗会在下次巡检时拉起" if watchdog_shown() else "可手动启动 basalt")
+        watchdog = (self.measured.get("watchdog") or {}).get("last")
+        if watchdog and watchdog != self.seen["watchdog"]:
+            if self.seen["watchdog"] is not None:             # the first one seen is history, not news
+                self._notify("看门狗拉起了 basalt",
+                             f"{watchdog.get('time')} 重启" + ("成功" if watchdog.get("ok") else "，四分钟后仍不健康"))
+            self.seen["watchdog"] = watchdog
+        self._release_event()
+        if gpu:
+            total = gpu.get("mem_total") or 0
+            if total:
+                share = 100 * (gpu.get("mem_used") or 0) / total
+                self._crossing("vram", now, share >= alert_vram(), f"显存 {share:.0f}%",
+                               f"已用 {share:.0f}%（阈值 {alert_vram():.0f}%）")
+            temp = gpu.get("temp")
+            if temp is not None:
+                self._crossing("temp", now, temp >= alert_temp(), f"GPU {temp:.0f}°C",
+                               f"温度 {temp:.0f}°C（阈值 {alert_temp():.0f}°C）")
+
+    def _release_event(self):
+        """A newer basalt than the one running: announced once per version."""
+        current, latest = self.release.data.get("current"), self.release.data.get("latest")
+        here, there = version.series(current), version.series(latest)
+        if not (here and there and there > here) or self.history.marked("notify.release") == latest:
+            return
+        self.history.mark("notify.release", latest)
+        self._notify(f"basalt v{latest} 已发布", f"当前运行 v{current}；升级方式见 README")
+
+    def _crossing(self, key, now, above, title, body):
+        """A figure crossed its threshold: said when it does, and at most once every half hour."""
+        was, spoke_at = self.alerts.get(key, (False, 0.0))
+        self.alerts[key] = (above, spoke_at)
+        if above and not was and now - spoke_at >= 1800:
+            self.alerts[key] = (above, now)
+            self._notify(title, body)
+
+    def _notify(self, title, body):
+        if self.on_event:
+            try:
+                self.on_event(title, body)
+            except Exception as e:
+                log(f"通知失败: {e!r}")
+
+    def prices(self, totals):
+        """(input, output) per million tokens in US dollars: what settings.json says (cost_in / cost_out),
+        or what basalt reports when it was started with prices of its own. Zero means not priced."""
+        def given(key, reported):
+            try:
+                value = max(float(read_settings().get(key) or 0), 0.0)
+            except (TypeError, ValueError):
+                value = 0.0
+            return value or max(float(reported or 0), 0.0)
+
+        totals = totals or {}
+        return (given("cost_in", totals.get("cost_input_per_million")),
+                given("cost_out", totals.get("cost_output_per_million")))
+
+    def _remember(self, metrics, now):
+        """Basalt's counters and requests, folded into history.sqlite3: every few seconds, because that file
+        is written and read back rather than kept in memory."""
+        if now - self.remembered < self.HISTORY_EVERY:
+            return
+        self.remembered = now
+        metrics = metrics or {}
+        self.history.remember(metrics.get("requests") or [])   # before observe: the first look folds in
+        self.history.observe(metrics.get("totals") or {}, now)  # what these requests already show
+
+    def _history(self, totals):
+        """Today, the last seven days and the requests the file holds: the card's history section."""
+        prices = self.prices(totals)
+        try:
+            return {"today": self.history.today(prices), "week": self.history.week(prices, WEEK),
+                    "recent": self.history.requests(12), "prices": prices}
+        except Exception as e:
+            log(f"history read: {e!r}")
+            return {"today": {}, "week": [], "recent": [], "prices": prices}
 
     def refresh(self):
         """A frame came down the stream (on the stream's own thread): a new snapshot from it and the figures
@@ -489,6 +634,8 @@ class Collector(threading.Thread):
             metrics, status, slots = self.basalt.keep["metrics"], None, None
         engine = (metrics or {}).get("engine") or {}
         self.release.saw(engine.get("version"), engine.get("commit"))
+        totals = (metrics or {}).get("totals") or {}
+        self._remember(metrics, now)
         return {
             "now": now,
             "service": self.service,
@@ -500,6 +647,7 @@ class Collector(threading.Thread):
             **self.measured,
             "trend": {key: list(values) for key, values in self.trend.items()},
             "release": self.release.shown(),
+            "history": self._history(totals),
         }
 
     @staticmethod
@@ -524,7 +672,27 @@ def empty():
     """A snapshot with nothing in it yet: every figure shows a dash."""
     return {"now": time.time(), "service": "down", "health": None, "metrics": None, "status": None,
             "slots": None, "gpu": None, "mem": None, "cpu": None, "procs": None, "trend": {},
-            "watchdog": {}, "watchdog_show": watchdog_shown(), "release": {}}
+            "watchdog": {}, "watchdog_show": watchdog_shown(), "release": {},
+            "history": {"today": {}, "week": [], "recent": [], "prices": (0, 0)}}
+
+
+def history_sample(now=None):
+    """Seven days of history as history.sqlite3 would return them: the six before today quiet, today busy.
+    The --shot preview draws the history section from this."""
+    now = now or time.time()
+    week = []
+    for offset in range(WEEK - 1, -1, -1):
+        day = time.strftime("%Y-%m-%d", time.localtime(now - offset * 86400))
+        fresh = day == time.strftime("%Y-%m-%d", time.localtime(now))
+        requests = 412 if fresh else 168 + (offset * 53) % 120
+        prompt, reused = requests * 86_000, int(requests * 86_000 * .917)
+        written = requests * 410
+        week.append({"day": day, "requests": requests, "prompt": prompt, "reused": reused, "written": written,
+                     "prompt_ms": requests * 900_000.0, "decode_ms": requests * 260_000.0,
+                     "reuse": reused / prompt, "cost": (prompt * .6 + written * 2.4) / 1e6, "priced": True,
+                     "today": fresh, "drafts": {"offered": requests * 520, "accepted": int(requests * 330),
+                                                "seen": requests, "rate": 330 / 520}})
+    return {"today": week[-1], "week": week, "recent": [], "prices": (.6, 2.4)}
 
 
 def sample(kind="busy", slot_count=None):
@@ -545,11 +713,14 @@ def sample(kind="busy", slot_count=None):
     apis = ("/v1/chat/completions", "/v1/messages", "/v1/responses")
 
     def request(ago, whole, read, out, index):
-        """A finished request: how long it took on the whole, on reading the prompt, and what it wrote."""
-        return {"time": now - ago, "slot": index % n, "path": apis[index % 3], "output_tokens": out,
-                "decode_tok_s": out / max(whole - read, .1), "prompt_tokens": 263177 - index * 21000,
-                "reused": 262965 - index * 21000, "ttft_s": round(read * .4, 2), "prompt_ms": read * 1000,
-                "drafts_offered": out * 2, "drafts_accepted": out, "hit_rate": .59, "duration_s": whole}
+        """A finished request: how long it took on the whole, on reading the prompt, and what it wrote -
+        every field basalt's own /metrics reports, the detail view included."""
+        return {"id": f"r_{15900 + index * 7}", "time": now - ago, "slot": index % n, "path": apis[index % 3],
+                "output_tokens": out, "decode_tok_s": out / max(whole - read, .1),
+                "prompt_tokens": 263177 - index * 21000, "reused": 262965 - index * 21000,
+                "ttft_s": round(read * .4, 2), "prompt_ms": read * 1000, "finish": "stop",
+                "drafts_offered": out * 2, "drafts_accepted": out, "draft_len": round(3.6 - index * .11, 2),
+                "hit_rate": .59, "pcie_share": 0.0, "ssd_share": None, "duration_s": whole}
 
     def slot_row(index, state, rate=0.0, prompt=0, done=0, ctx=0):
         return {"id": index, "state": state, "tok_s": rate,
@@ -574,6 +745,7 @@ def sample(kind="busy", slot_count=None):
                      "last_line": "restart OK: basalt is serving again"},
         "watchdog_show": True,
         "release": {"current": "0.10.0", "commit": "a4cfc94f", "latest": "0.10.0", "checked": now - 7200},
+        "history": history_sample(now),
         "slot_count": n,
         "slots": [slot_row(0, "decoding", 166.2, 263177, 263177, 263724)]
                  + ([slot_row(1, "prefill", 0, 422859, 204800, 204800)] if n > 1 else [])

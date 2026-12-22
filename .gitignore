@@ -2,6 +2,7 @@
 settings.json
 release.json
 basalt-widget.log
+history.sqlite3
 
 __pycache__/
 *.pyc
