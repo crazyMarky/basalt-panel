@@ -140,7 +140,11 @@ def log(message):
 class Basalt:
     """/health, asked once a second; and the endpoints asked only while the state stream is not answering.
     A figure that has not been replaced is shown as it was (the version, the last request) while the card
-    says the service is down."""
+    says the service is down.
+
+    The timeouts are generous on purpose: basalt answers these from its serving loop, so under a heavy
+    request they can take seconds - and a card that flips to 已停止 on every slow answer is worse than one
+    that lags a little."""
 
     def __init__(self, base=None):
         self.base = base or server_url()
@@ -154,7 +158,7 @@ class Basalt:
     def health(self):
         """(service, health): up, loading, down or error."""
         try:
-            health = self._get("/health", 4)
+            health = self._get("/health", 8)
             if not isinstance(health, dict):
                 raise ValueError("not the expected object")
         except (OSError, http.client.HTTPException, ValueError):
@@ -170,7 +174,7 @@ class Basalt:
         streams at once and the consoles open in a browser may be holding them all."""
         for name, path in (("metrics", "/metrics"), ("status", "/status")):
             try:
-                self.keep[name] = self._get(path, 4)
+                self.keep[name] = self._get(path, 8)
             except (OSError, http.client.HTTPException, ValueError):
                 pass
         return self.keep["metrics"], self.keep["status"]

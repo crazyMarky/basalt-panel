@@ -9,7 +9,7 @@ inside basalt's 0.10 series, and the first panel for basalt 0.11 is 0.11.0.
 """
 
 MAJOR_MINOR = "0.10"            # the basalt series this panel is built for
-PATCH = 1                       # the panel's own releases inside that series
+PATCH = 2                       # the panel's own releases inside that series
 VERSION = f"{MAJOR_MINOR}.{PATCH}"
 REPO = "https://github.com/crazyMarky/basalt-panel"
 
@@ -36,7 +36,7 @@ def about(running=None):
     state = follows(running)
     line = f"面板 v{VERSION} · 对齐 basalt {MAJOR_MINOR}.x"
     if state == "behind":
-        line += f"（运行的是 {running}，面板 built for {MAJOR_MINOR}.x）"
+        line += f"（运行的是 {running}，面板对齐 {MAJOR_MINOR}.x）"
     elif running:
         line += f" · 正在监控 {running}"
     return [line, REPO]
