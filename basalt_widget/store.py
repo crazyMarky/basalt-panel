@@ -194,12 +194,6 @@ class History:
             except sqlite3.Error:
                 return default
 
-    def marked_number(self, key, default=0.0):
-        try:
-            return float(self.marked(key, default))
-        except (TypeError, ValueError):
-            return default
-
     # ---- reading -------------------------------------------------------------------------------
     def _day(self, day):
         try:
@@ -283,4 +277,10 @@ class History:
                 return []
         keys = ("id", "ts", "slot", "path", "finish", "prompt", "reused", "output", "prompt_ms", "decode", "hit",
                 "draft_off", "draft_acc", "draft_len", "ttft", "duration")
-        return [dict(zip(keys, row)) for row in rows]
+        # in the shape basalt reports them, so the card reads its own record and basalt's the same way
+        return [{"id": row["id"], "time": row["ts"], "slot": row["slot"], "path": row["path"],
+                 "finish": row["finish"], "prompt_tokens": row["prompt"], "reused": row["reused"],
+                 "output_tokens": row["output"], "prompt_ms": row["prompt_ms"], "decode_tok_s": row["decode"],
+                 "hit_rate": row["hit"], "drafts_offered": row["draft_off"], "drafts_accepted": row["draft_acc"],
+                 "draft_len": row["draft_len"], "ttft_s": row["ttft"], "duration_s": row["duration"]}
+                for row in rows]
