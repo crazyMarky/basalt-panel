@@ -1,0 +1,124 @@
+# basalt-panel · a desktop widget for your local basalt server
+
+[中文](README.md) · English
+
+A dark card pinned to a corner of your desktop, showing the vital signs of a local
+[basalt](https://github.com/jesdga95/basalt) model server and of the machine around it. Frameless,
+always on top, never steals the keyboard focus; one pure-Python process (about 55 MB, under 0.3% of
+one core) that **needs nothing beyond the Python standard library**.
+
+| Compact | Detailed |
+|---|---|
+| ![compact mode](preview/compact.png) | ![detailed mode](preview/detailed.png) |
+
+*(the screenshots are rendered from the built-in sample data, not from a real session)*
+
+## What it shows
+
+- **Service state**: running / loading / stopped, the running version against the newest release
+  (an amber tag appears when a new version is out)
+- **Live request**: generation speed (tok/s) or prompt-reading speed, a context bar; the detailed
+  mode adds the last minute's speed curve
+- **4 slots**: each one reading a prompt (blue), writing a reply (violet) or idle, with per-slot rate
+  charts on one shared scale
+- **GPU**: video memory and what is inside it (expert weights / KV cache / the rest), utilization,
+  temperature, power, and the last minute's trend
+- **Memory**: physical memory, the basalt processes, CPU, commit charge, and their trend
+- **Recent requests**: the last 8 as bars - blue for the time spent reading the prompt, violet for
+  writing the reply
+- **Totals**: request count, input tokens, cache reuse, uptime
+- **Watchdog** (optional, see below): guard state, last patrol, interventions today
+
+The data comes mainly from the console's state stream (`/api/state/stream`, one persistent
+connection): pushed **at least once a second, and at once whenever a request changes phase** - so the
+card moves when the server moves, not when a timer says so.
+
+## Requirements
+
+- Windows 10 / 11
+- Python 3.10+ (standard library only; developed on 3.12)
+- a local basalt server (default `http://127.0.0.1:8080`, configurable in settings.json)
+
+## Quick start
+
+```powershell
+git clone https://github.com/crazyMarky/basalt-panel.git
+cd basalt-panel
+# double-click basalt-widget.pyw, or:
+pythonw basalt-widget.pyw
+```
+
+It appears at the top-right of the primary screen; right-click it and tick "登录时自动启动"
+(sign-in autostart) if you want it always there.
+
+## Using it
+
+| Action | Effect |
+|---|---|
+| drag the header | move the card (the position is remembered) |
+| the 详细/收起 button, or double-click the header | switch compact / detailed mode |
+| the ✕ in the corner | close |
+| right-click | menu: keep on top, sign-in autostart, **watchdog panel** (a toggle), opacity, open the basalt console, quit |
+
+The interface language is Chinese; the states read 运行中 (running), 加载中 (loading), 已停止 (stopped).
+
+## Configuration (settings.json, beside the package)
+
+The widget writes its own keys (position, mode, ...) while running; you can also add these by hand -
+they take effect without a restart:
+
+| key | default | meaning |
+|---|---|---|
+| `server` | `http://127.0.0.1:8080` | where the basalt server answers |
+| `watchdog_show` | `true` | whether the watchdog panel is shown (also in the right-click menu) |
+| `watchdog_log` | `<widget folder>\watchdog\watchdog.log` | where the watchdog's log lives (see below) |
+| `watchdog_heartbeat` | `<widget folder>\watchdog\watchdog.heartbeat` | where the watchdog's heartbeat lives |
+
+Without a watchdog installed the panel simply says 未运行 (not running) - that is perfectly normal;
+the watchdog is optional.
+
+## The watchdog (optional)
+
+The widget only **displays** the watchdog's state. The watchdog itself is a small separate script
+(`watchdog/watchdog.ps1`): every 5 minutes it checks `/health`; if the server is not healthy it
+re-probes once after 45 s (loading takes about 20 s), and if it is still down it restarts the server
+through the deployment's `_script/stop_server.sh` and `start_server.sh`. Every action is logged and
+every run writes a heartbeat file the widget reads. To stand it down on purpose, create an empty
+`logs\watchdog.pause` file (it resumes watching after 2 h).
+
+Installing it is up to you - **without it, everything else on the card works exactly the same**.
+Install (elevated PowerShell):
+
+```powershell
+cd watchdog
+powershell -ExecutionPolicy Bypass -File install-watchdog.ps1 -BasaltDir D:\basalt
+```
+
+That creates a scheduled task named "Basalt Watchdog" (every 5 minutes). Remove it with
+`schtasks /delete /tn "Basalt Watchdog" /f`.
+
+## Data sources and privacy
+
+| data | source |
+|---|---|
+| requests, rates, histories, totals, version, slots | basalt's `/api/state/stream` (falls back to `/metrics` + `/status` while it is down) |
+| service state | basalt's `/health` |
+| GPU | NVML from the display driver (nvml.dll), falling back to nvidia-smi |
+| memory, CPU, basalt processes | Windows APIs |
+| newest release | the GitHub API (every 6 h, cached in a local `release.json`) |
+
+- **Nothing is uploaded anywhere**: every number comes from the local basalt endpoints and Windows
+  APIs; the only request that leaves the machine asks GitHub for the newest release.
+- The watchdog and the widget talk through two local files (a log and a heartbeat) and nothing else.
+
+## Troubleshooting
+
+- It will not start / every figure is a dash: run `python basalt-widget.pyw` in a console to see the
+  error, or read `basalt-widget.log`.
+- Regenerating the previews / the icon: `python -m basalt_widget --shot busy detailed out.png 2`,
+  `python -m basalt_widget --icon basalt-widget.ico`.
+- GDI+ failures are silent by default; set `BASALT_WIDGET_GDI_CHECK=1` to raise them.
+
+## License
+
+[Apache-2.0](LICENSE)

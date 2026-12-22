@@ -1,0 +1,10 @@
+# the widget writes these beside the package: machine state, not project files
+settings.json
+release.json
+basalt-widget.log
+
+__pycache__/
+*.pyc
+
+# the watchdog's own output
+watchdog/logs/
