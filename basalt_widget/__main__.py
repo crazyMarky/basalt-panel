@@ -1,8 +1,9 @@
 """python -m basalt_widget                        the widget (run it with pythonw.exe: no console)
-   python -m basalt_widget --shot KIND MODE FILE [SCALE] [REQUEST_ID]
+   python -m basalt_widget --shot KIND MODE FILE [SCALE] [REQUEST_ID] [THEME]
                                                   one card as a PNG, to look at a layout without a window
                                                   (KIND busy | idle | reading | down, MODE compact | detailed,
-                                                  REQUEST_ID opens that request's detail, e.g. r_15900)
+                                                  REQUEST_ID opens that request's detail, e.g. r_15900,
+                                                  THEME dark | black | light)
    python -m basalt_widget --icon FILE            the icon for the shortcuts, drawn with the card's palette
    python -m basalt_widget --version              the panel's version and the basalt series it follows
 """
@@ -11,14 +12,17 @@ import struct
 import sys
 
 
-def shot(kind, mode, out, scale=1.0, detail=None):
+def shot(kind, mode, out, scale=1.0, detail=None, theme=None):
     from . import collector, gdi, view
 
     height = view.heights()[mode]
     surface = gdi.Surface(round(view.W * scale), round(height * scale))
     canvas = gdi.Canvas(surface, scale)
     try:
-        drawn, _ = view.draw(canvas, collector.sample(kind), mode, height, None, detail)
+        state = collector.sample(kind)
+        if theme:
+            state["theme"] = theme
+        drawn, _ = view.draw(canvas, state, mode, height, None, None, detail)
         with open(out, "wb") as f:
             f.write(surface.png_bytes())
     finally:
@@ -61,7 +65,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["--shot"]:
         shot(argv[1], argv[2], argv[3], float(argv[4]) if len(argv) > 4 else 1.0,
-             argv[5] if len(argv) > 5 else None)
+             argv[5] if len(argv) > 5 else None, argv[6] if len(argv) > 6 else None)
         return 0
     if argv[:1] == ["--icon"]:
         icon(argv[1])

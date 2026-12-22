@@ -300,15 +300,20 @@ class Card:
 
     # ---- building blocks ------------------------------------------------------------------------
     def section(self, title, right=None, legend=()):
-        """A rule, then the title, and at the right either one line or a legend of coloured squares."""
+        """A rule, then the title; at the right the section's own hint, rightmost, and the legend of
+        coloured squares to its left - a section that explains its colours also says what the hint is."""
         cv = self.cv
         cv.line(X0, self.y, X1, self.y, SEP)
         self.y += 10
         cv.text(X0, self.y, [run(title, LABEL, DIM)])
+        x = X1
         if legend:
-            self.legend(X1 - self.legend_width(legend), self.y, legend)
-        elif right:
-            cv.text(X1, self.y, right, align="right")
+            x -= self.legend_width(legend)
+            self.legend(x, self.y, legend)
+        if right:
+            if legend:
+                x -= 14
+            cv.text(x, self.y, right, align="right")
         self.y += cv.line_height(LABEL) + 8
 
     def legend_width(self, items):
@@ -671,14 +676,16 @@ class Card:
     def request_bars(self):
         """The last requests as bars: the time reading the prompt and the time writing the reply, longest
         first in time (newest at the bottom), on a square-root scale: a request that reads a 400K prompt
-        takes minutes, one that does not takes seconds. Clicking a bar opens that request in full."""
+        takes minutes, one that does not takes seconds. The figure at the right of a bar is that request's
+        whole duration in seconds; the two colours say how it split. Clicking a bar opens it in full."""
         cv, rows = self.cv, 8
         requests = self.req["recent"][:rows][::-1]
         opened = self._opened(requests)
         if opened is not None:
             self.request_detail(opened)
             return
-        self.section("最近请求", [run("点击看明细", LABEL, FAINT)], legend=(("读入", BLUE), ("生成", VIOLET_LIGHT)))
+        self.section("最近请求", [run("点击看明细", LABEL, FAINT)],
+                     legend=(("数字 = 总用时", None), ("读入", BLUE), ("生成", VIOLET_LIGHT)))
         thick, room = 7, CW - 46
         longest = max([(r.get("duration_s") or 0) for r in requests] + [1.0])
         for index in range(rows):
@@ -694,7 +701,8 @@ class Card:
                 cv.fill_round(X0, top, max(a, 3), thick, 3.5, fade(BLUE, .9))
             if b - a > 0:
                 cv.fill_round(X0 + a, top, max(b - a, 3), thick, 3.5, fade(VIOLET_LIGHT, .9))
-            cv.text(X1, top - 3, [run(f"{whole:.1f}" if whole < 10 else f"{whole:.0f}", LABEL, MUTED)], align="right")
+            label = f"{whole:.1f} s" if whole < 10 else f"{whole:.0f} s"
+            cv.text(X1, top - 3, [run(label, LABEL, MUTED)], align="right")
         self.y += rows * 13 + 10
 
     def _opened(self, requests):

@@ -38,8 +38,9 @@ in the right-click menu under 主题 (theme):
 - **GPU**: video memory and what is inside it (expert weights / KV cache / the rest), utilization,
   temperature, power, and the last minute's trend
 - **Memory**: physical memory, the basalt processes, CPU, commit charge, and their trend
-- **Recent requests**: the last 8 as bars - blue for the time spent reading the prompt, violet for
-  writing the reply; **click a bar** for that request's full record
+- **Recent requests**: the last 8 as bars - the figure at the right of a bar is that request's
+  whole duration, in seconds; blue for the time spent reading the prompt, violet for writing the
+  reply; **click a bar** for that request's full record
 - **Totals**: request count, input tokens, cache reuse, uptime
 - **Today and the last 7 days**: today's requests, input and output tokens and cost, plus a stacked
   chart of the week (cache reuse against new tokens, today highlighted). The data lives in the
