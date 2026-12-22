@@ -31,7 +31,7 @@ TREND = 60                                                  # samples of the har
 # watchdog panel is shown at all, whether the newest-release check runs, and where the watchdog writes.
 # All optional; these are the defaults.
 DEFAULTS = {"server": "http://127.0.0.1:8080", "watchdog_show": True, "release_check": True,
-            "watchdog_log": None, "watchdog_heartbeat": None}
+            "theme": "dark", "watchdog_log": None, "watchdog_heartbeat": None}
 
 _settings, _settings_stamp = {}, None
 
@@ -463,7 +463,8 @@ class Collector(threading.Thread):
             self.trend[key].append(value)
         self.measured = {"gpu": gpu, "mem": mem, "cpu": cpu, "procs": procs,
                          "watchdog": guarded(lambda: watchdog(now), {}, "看门狗") if watchdog_shown() else {},
-                         "watchdog_show": watchdog_shown()}
+                         "watchdog_show": watchdog_shown(),
+                         "theme": read_settings().get("theme")}   # the view picks its palette by this
         return self.compose()
 
     def refresh(self):

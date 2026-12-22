@@ -13,6 +13,11 @@ one core) that **needs nothing beyond the Python standard library**.
 
 *(the screenshots are rendered from the built-in sample data, not from a real session)*
 
+Besides the deep navy there is a pure black theme (OLED friendly) and a paper light one; switch them
+in the right-click menu under 主题 (theme):
+
+![light theme](preview/light.png)
+
 ## What it shows
 
 - **Service state**: running / loading / stopped, the running version against the newest release
@@ -58,7 +63,7 @@ It appears at the top-right of the primary screen; right-click it and tick "登�
 | drag the header | move the card (the position is remembered) |
 | the 详细/收起 button, or double-click the header | switch compact / detailed mode |
 | the ✕ in the corner | close |
-| right-click | menu: keep on top, sign-in autostart, **watchdog panel** (a toggle), opacity, open the basalt console, quit |
+| right-click | menu: keep on top, sign-in autostart, **watchdog panel** (a toggle), **theme** (dark / black / light), **opacity** (5 levels), open the basalt console, quit |
 
 The interface language is Chinese; the states read 运行中 (running), 加载中 (loading), 已停止 (stopped).
 
@@ -70,6 +75,8 @@ they take effect without a restart:
 | key | default | meaning |
 |---|---|---|
 | `server` | `http://127.0.0.1:8080` | where the basalt server answers |
+| `theme` | `dark` | colour theme: `dark` / `black` / `light` (also in the right-click menu) |
+| `opacity` | `255` | the card's opacity (255 = opaque; 5 levels in the menu) |
 | `watchdog_show` | `true` | whether the watchdog panel is shown (also in the right-click menu) |
 | `release_check` | `true` | whether to check GitHub for a newer release (off: the card shows only the running version and never touches the network) |
 | `watchdog_log` | `<widget folder>\watchdog\watchdog.log` | where the watchdog's log lives (see below) |

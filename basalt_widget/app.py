@@ -26,7 +26,7 @@ ICON = collector.APP_DIR / "basalt-widget.ico"
 DESKTOP_SHORTCUT = Path(os.environ.get("USERPROFILE", Path.home())) / "Desktop" / "basalt 小组件.lnk"
 STARTUP_SHORTCUT = (Path(os.environ.get("APPDATA", Path.home())) / "Microsoft" / "Windows" / "Start Menu"
                     / "Programs" / "Startup" / "Basalt Widget.lnk")
-OPACITIES = ((255, "不透明"), (235, "92%"), (215, "84%"))
+OPACITIES = ((255, "不透明"), (235, "92%"), (215, "84%"), (185, "73%"), (150, "59%"))
 
 CLASS = "BasaltWidget"
 WM_DESTROY, WM_SYSCOMMAND, WM_TIMER = 0x0002, 0x0112, 0x0113
@@ -45,7 +45,8 @@ TME_LEAVE = 0x00000002
 CS_DBLCLKS = 0x0008
 SC_MAXIMIZE = 0xF030
 MENU_TOPMOST, MENU_AUTOSTART, MENU_WATCHDOG, MENU_CONSOLE, MENU_QUIT = 1, 2, 3, 4, 5
-MENU_OPACITY = 100                                          # 100, 101, ... are the opacity choices
+MENU_THEME = 100                                           # 100, 101, ... are the theme choices
+MENU_OPACITY = 200                                          # 200, 201, ... are the opacity choices
 
 
 class WNDCLASSEXW(ctypes.Structure):
@@ -119,12 +120,15 @@ def load_settings():
         data = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         data = {}
-    settings = {"x": None, "y": None, "mode": view.COMPACT, "topmost": True, "opacity": 255, "watchdog_show": True}
+    settings = {"x": None, "y": None, "mode": view.COMPACT, "topmost": True, "opacity": 255,
+                "watchdog_show": True, "theme": view.THEME_NAMES[0][0]}
     settings.update({key: value for key, value in data.items() if key in settings} if isinstance(data, dict) else {})
     if settings["mode"] not in (view.COMPACT, view.DETAILED):
         settings["mode"] = view.COMPACT
     if settings["opacity"] not in dict(OPACITIES):
         settings["opacity"] = 255
+    if settings["theme"] not in dict(view.THEME_NAMES):
+        settings["theme"] = view.THEME_NAMES[0][0]
     settings["watchdog_show"] = bool(settings["watchdog_show"])
     return settings
 
@@ -301,11 +305,14 @@ class Widget:
     def popup_menu(self, x, y):
         """The menu at the mouse (client pixels). A menu closes on a click outside only while its owner is in the
         foreground, and this window never is: the no-activate style comes off for the moment and goes back on."""
-        menu, opacity = user32.CreatePopupMenu(), user32.CreatePopupMenu()
+        menu, opacity, themes = user32.CreatePopupMenu(), user32.CreatePopupMenu(), user32.CreatePopupMenu()
         flag = lambda on: MF_CHECKED if on else MF_STRING
         user32.AppendMenuW(menu, flag(self.settings["topmost"]), MENU_TOPMOST, "置顶显示")
         user32.AppendMenuW(menu, flag(STARTUP_SHORTCUT.exists()), MENU_AUTOSTART, "登录时自动启动")
         user32.AppendMenuW(menu, flag(self.settings["watchdog_show"]), MENU_WATCHDOG, "看门狗状态")
+        for index, (key, label) in enumerate(view.THEME_NAMES):
+            user32.AppendMenuW(themes, flag(self.settings["theme"] == key), MENU_THEME + index, label)
+        user32.AppendMenuW(menu, MF_POPUP, themes, "主题")
         for index, (value, label) in enumerate(OPACITIES):
             user32.AppendMenuW(opacity, flag(self.settings["opacity"] == value), MENU_OPACITY + index, label)
         user32.AppendMenuW(menu, MF_POPUP, opacity, "透明度")
@@ -325,6 +332,7 @@ class Widget:
         user32.SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
         user32.DestroyMenu(menu)
         user32.DestroyMenu(opacity)
+        user32.DestroyMenu(themes)
         self.run_command(command)
 
     def run_command(self, command):
@@ -336,6 +344,12 @@ class Widget:
         elif command == MENU_WATCHDOG:
             self.settings["watchdog_show"] = not self.settings["watchdog_show"]
             save_settings(self.settings)                       # the collector re-reads the file within a second
+            self.paint()
+        elif MENU_THEME <= command < MENU_THEME + len(view.THEME_NAMES):
+            self.settings["theme"] = view.THEME_NAMES[command - MENU_THEME][0]
+            save_settings(self.settings)
+            if isinstance(self.collector.state, dict):         # the collector picks the same value up within a second
+                self.collector.state["theme"] = self.settings["theme"]
             self.paint()
         elif MENU_OPACITY <= command < MENU_OPACITY + len(OPACITIES):
             self.settings["opacity"] = OPACITIES[command - MENU_OPACITY][0]

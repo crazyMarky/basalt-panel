@@ -24,15 +24,58 @@ COMPACT, DETAILED = "compact", "detailed"
 BODY, LABEL, HERO, TILE = 11.5, 10.5, 34, 15
 SPAN = 60                            # points a chart holds across its width: basalt's minute, the collector's too
 
-BG = gdi.rgb("#0d101a")
-TEXT = gdi.rgb("#e8eaf2")
-GLOW_BLUE, GLOW_VIOLET = gdi.rgb("#2b3a67"), gdi.rgb("#3d2b5f")
-SEP, TRACK, HAIRLINE = gdi.rgb("#ffffff", .07), gdi.rgb("#ffffff", .08), gdi.rgb("#ffffff", .10)
-PANEL, GRID = gdi.rgb("#ffffff", .035), gdi.rgb("#ffffff", .06)
+# ---- themes ---------------------------------------------------------------------------------
+# Three of them: the deep navy the card shipped with, a pure black one for OLED screens, and a paper
+# light one. A theme is a plain dict of colours; apply_theme() rebinds the card's colour constants to
+# it, and draw() applies the snapshot's theme first, so the whole card follows one setting.
+# "sep/track/..." take (hex, opacity): lines and fills that must go dark on the light theme.
+THEMES = {
+    "dark": dict(bg="#0d101a", text="#e8eaf2", glow_blue="#2b3a67", glow_violet="#3d2b5f", chip="#9fb0d0",
+                 sep=("#ffffff", .07), track=("#ffffff", .08), hairline=("#ffffff", .10),
+                 panel=("#ffffff", .035), grid=("#ffffff", .06),
+                 green="#34d399", green_text="#6ee7b7", amber="#f59e0b", amber_light="#fbbf24",
+                 amber_text="#fbbf24", red="#f87171", red_text="#fca5a5",
+                 violet="#818cf8", violet_light="#a78bfa", blue="#38bdf8", blue_light="#7dd3fc",
+                 cyan="#22d3ee", cyan_light="#67e8f9", teal="#2dd4bf", teal_light="#5eead4", slate="#94a3b8"),
+    "black": dict(bg="#000000", text="#dde1ec", glow_blue="#18213d", glow_violet="#241a36", chip="#8fa0c0",
+                  sep=("#ffffff", .06), track=("#ffffff", .07), hairline=("#ffffff", .09),
+                  panel=("#ffffff", .03), grid=("#ffffff", .05)),
+    "light": dict(bg="#eef0f6", text="#1e2436", glow_blue="#b9c6e9", glow_violet="#cdbcec", chip="#5c6b90",
+                  sep=("#3a4157", .16), track=("#3a4157", .07), hairline=("#3a4157", .24),
+                  panel=("#3a4157", .05), grid=("#3a4157", .10),
+                  green="#10b981", green_text="#047857", amber="#d97706", amber_light="#f59e0b",
+                  amber_text="#b45309", red="#ef4444", red_text="#b91c1c",
+                  violet="#6366f1", violet_light="#818cf8", blue="#0ea5e9", blue_light="#38bdf8",
+                  cyan="#0891b2", cyan_light="#22d3ee", teal="#0d9488", teal_light="#2dd4bf", slate="#64748b"),
+}
+# "black" keeps the dark theme's accents: only the background goes black.
+THEMES["black"].update({key: value for key, value in THEMES["dark"].items() if key not in THEMES["black"]})
+THEME_NAMES = (("dark", "深色"), ("black", "纯黑"), ("light", "浅色"))
+
+
+def apply_theme(name=None):
+    """Rebind the card's colour constants to a named theme (an unknown name keeps the dark one)."""
+    t = THEMES.get(name) or THEMES["dark"]
+    for key, value in (
+        ("BG", gdi.rgb(t["bg"])), ("TEXT", gdi.rgb(t["text"])),
+        ("GLOW_BLUE", gdi.rgb(t["glow_blue"])), ("GLOW_VIOLET", gdi.rgb(t["glow_violet"])),
+        ("SEP", gdi.rgb(*t["sep"])), ("TRACK", gdi.rgb(*t["track"])), ("HAIRLINE", gdi.rgb(*t["hairline"])),
+        ("PANEL", gdi.rgb(*t["panel"])), ("GRID", gdi.rgb(*t["grid"])), ("CHIP", gdi.rgb(t["chip"])),
+        ("GREEN", gdi.rgb(t["green"])), ("GREEN_TEXT", gdi.rgb(t["green_text"])),
+        ("AMBER", gdi.rgb(t["amber"])), ("AMBER_LIGHT", gdi.rgb(t["amber_light"])),
+        ("AMBER_TEXT", gdi.rgb(t["amber_text"])), ("RED", gdi.rgb(t["red"])), ("RED_TEXT", gdi.rgb(t["red_text"])),
+        ("VIOLET", gdi.rgb(t["violet"])), ("VIOLET_LIGHT", gdi.rgb(t["violet_light"])),
+        ("BLUE", gdi.rgb(t["blue"])), ("BLUE_LIGHT", gdi.rgb(t["blue_light"])),
+        ("CYAN", gdi.rgb(t["cyan"])), ("CYAN_LIGHT", gdi.rgb(t["cyan_light"])),
+        ("TEAL", gdi.rgb(t["teal"])), ("TEAL_LIGHT", gdi.rgb(t["teal_light"])), ("SLATE", gdi.rgb(t["slate"])),
+    ):
+        globals()[key] = value
+    globals()["MUTED"], globals()["DIM"], globals()["FAINT"] = muted(.60), muted(.50), muted(.37)
 
 
 def muted(opacity):
-    return gdi.rgb("#e8eaf2", opacity)
+    """The text colour at another opacity (follows the current theme)."""
+    return fade(TEXT, opacity)
 
 
 def fade(color, alpha):
@@ -40,14 +83,7 @@ def fade(color, alpha):
     return (int(round(alpha * 255)) << 24) | (color & 0x00FFFFFF)
 
 
-MUTED, DIM, FAINT = muted(.60), muted(.50), muted(.37)
-GREEN, GREEN_TEXT = gdi.rgb("#34d399"), gdi.rgb("#6ee7b7")
-AMBER, AMBER_LIGHT, AMBER_TEXT = gdi.rgb("#f59e0b"), gdi.rgb("#fbbf24"), gdi.rgb("#fbbf24")
-RED, RED_TEXT = gdi.rgb("#f87171"), gdi.rgb("#fca5a5")
-VIOLET, VIOLET_LIGHT = gdi.rgb("#818cf8"), gdi.rgb("#a78bfa")          # a reply being written
-BLUE, BLUE_LIGHT = gdi.rgb("#38bdf8"), gdi.rgb("#7dd3fc")              # a prompt being read
-CYAN, CYAN_LIGHT = gdi.rgb("#22d3ee"), gdi.rgb("#67e8f9")              # the graphics card at work
-TEAL, SLATE = gdi.rgb("#2dd4bf"), gdi.rgb("#94a3b8")
+apply_theme("dark")                                        # the card's colours until a draw says otherwise
 
 
 def pill(fg, alpha_bg=.12, alpha_edge=.25):
@@ -353,7 +389,7 @@ class Card:
             newer = bool(current and latest and tuple(map(int, latest.split("."))) > tuple(map(int, current.split("."))))
         except ValueError:                                      # a tag that is not three numbers
             newer = False
-        x = self.badge(X0 + 16 + brand_w + 9, top, f"v{current}" if current else "v—", gdi.rgb("#9fb0d0"), TRACK, HAIRLINE)
+        x = self.badge(X0 + 16 + brand_w + 9, top, f"v{current}" if current else "v—", CHIP, TRACK, HAIRLINE)
         if newer:
             _, background, edge = pill(AMBER_TEXT, .12, .28)
             self.badge(x + 6, top, f"新版 v{latest}", AMBER_TEXT, background, edge)
@@ -520,7 +556,7 @@ class Card:
             cv.text(x + width - 9, top + 39, [run(slot_value(state, rate, row), LABEL, light if busy else FAINT, SEMIBOLD)],
                     align="right")
             used, n_ctx = row.get("ctx_used") or 0, row.get("n_ctx") or 1   # the slot's conversation
-            cv.fill_round(x + 9, top + 61, width - 18, 3, 1.5, gdi.rgb("#ffffff", .08))
+            cv.fill_round(x + 9, top + 61, width - 18, 3, 1.5, TRACK)
             if used:
                 cv.fill_round_gradient(x + 9, top + 61, max((width - 18) * min(used / n_ctx, 1.0), 3), 3, 1.5, tint, light)
         self.y += height + 12
@@ -585,7 +621,7 @@ class Card:
         full = total and used / total >= .9
         if not self.detailed:
             self.section("内存", [run(f"{used:.1f} / {total:.1f} GB" if mem else "—", LABEL, MUTED)])
-            self.bar(used / total if total else 0, TEAL, gdi.rgb("#5eead4"))
+            self.bar(used / total if total else 0, TEAL, TEAL_LIGHT)
             self.y += 7
             commit = (gb(mem["commit_total"] - mem["commit_avail"]), gb(mem["commit_total"])) if mem else (None, None)
             self.triple([("basalt ", f"{own:.1f} GB" if own is not None else None, TEXT),
@@ -594,7 +630,7 @@ class Card:
             self.advance(extra=12)
             return
         self.section("内存", [run("近 60 秒", LABEL, FAINT)], legend=(("已用", TEAL), ("basalt 进程", VIOLET_LIGHT)))
-        self.chart(X0, self.y, CW, 58, [(trend(self.st, "ram"), TEAL, gdi.rgb("#5eead4"), True),
+        self.chart(X0, self.y, CW, 58, [(trend(self.st, "ram"), TEAL, TEAL_LIGHT, True),
                                         (trend(self.st, "basalt"), VIOLET, VIOLET_LIGHT, False)], total or 1)
         self.y += 58 + 8
         self.tiles([("—", "已用", None), ("—", "basalt 进程", None), ("—", "CPU 负载", None)] if not mem else
@@ -613,7 +649,7 @@ class Card:
         longest = max([(r.get("duration_s") or 0) for r in requests] + [1.0])
         for index in range(rows):
             top = self.y + index * 13 + 3
-            cv.fill_round(X0, top, room, thick, 3.5, gdi.rgb("#ffffff", .04))
+            cv.fill_round(X0, top, room, thick, 3.5, PANEL)
             if index >= len(requests):
                 continue
             whole = requests[index].get("duration_s") or 0
@@ -682,7 +718,9 @@ class Card:
 
 def draw(cv, st, mode, height=None, hover=None, now=None):
     """The whole card. height is the size the window was given (the clip and the background are cut to it);
-    without it the card is drawn full length and only its height is wanted. Returns (height, buttons)."""
+    without it the card is drawn full length and only its height is wanted. Returns (height, buttons).
+    The snapshot's "theme" chooses the palette."""
+    apply_theme(st.get("theme") if isinstance(st, dict) else None)
     height = height or TALL
     cv.clip_round(0, 0, W, height, RADIUS)
     cv.clear(0)
