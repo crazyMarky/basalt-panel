@@ -13,7 +13,9 @@
 
 深色之外还有纯黑（OLED 友好）和浅色两套配色，右键菜单「主题」即可切换：
 
-![浅色主题](preview/light.png)
+| 纯黑 | 浅色 |
+|---|---|
+| ![纯黑主题](preview/black.png) | ![浅色主题](preview/light.png) |
 
 ## 它能看什么
 

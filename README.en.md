@@ -16,7 +16,9 @@ one core) that **needs nothing beyond the Python standard library**.
 Besides the deep navy there is a pure black theme (OLED friendly) and a paper light one; switch them
 in the right-click menu under 主题 (theme):
 
-![light theme](preview/light.png)
+| Black | Light |
+|---|---|
+| ![black theme](preview/black.png) | ![light theme](preview/light.png) |
 
 ## What it shows
 
