@@ -18,7 +18,11 @@ param(
     [string]$Bash = 'C:\Program Files\Git\bin\bash.exe'        # Git Bash, to run the stop/start scripts
 )
 $ErrorActionPreference = 'SilentlyContinue'
-$BasaltDir = (Resolve-Path $BasaltDir -ErrorAction SilentlyContinue) ?? $BasaltDir
+# Resolve-Path answers with a PathInfo, and on failure the name stands. The ?? operator would be
+# shorter but needs PowerShell 7: Task Scheduler runs Windows PowerShell 5.1, which stops the
+# whole script at that line.
+$resolved = Resolve-Path $BasaltDir -ErrorAction SilentlyContinue
+if ($resolved) { $BasaltDir = $resolved.Path }
 $LogDir = "$LogDir".TrimEnd('\')
 $log = "$LogDir\watchdog.log"
 
