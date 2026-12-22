@@ -28,9 +28,10 @@ TREND = 60                                                  # samples of the har
                                                             # one a second, the last minute (as basalt's own history)
 
 # What settings.json may hold for this module (besides the window's keys): the server's address, whether the
-# watchdog panel is shown at all, and where the watchdog writes. All optional; these are the defaults.
-DEFAULTS = {"server": "http://127.0.0.1:8080", "watchdog_show": True, "watchdog_log": None,
-            "watchdog_heartbeat": None}
+# watchdog panel is shown at all, whether the newest-release check runs, and where the watchdog writes.
+# All optional; these are the defaults.
+DEFAULTS = {"server": "http://127.0.0.1:8080", "watchdog_show": True, "release_check": True,
+            "watchdog_log": None, "watchdog_heartbeat": None}
 
 _settings, _settings_stamp = {}, None
 
@@ -316,7 +317,9 @@ def watchdog(now):
 
 class Release:
     """The newest basalt release on GitHub: asked at most every six hours and kept on disk between runs.
-    The running version comes from basalt itself and is kept the same way."""
+    The running version comes from basalt itself and is kept the same way. The whole block is optional
+    (settings.json's "release_check"): off, it never touches the network and the card just shows the
+    running version."""
 
     EVERY = 6 * 3600
 
@@ -325,6 +328,16 @@ class Release:
             self.data = json.loads(RELEASE_CACHE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.data = {}
+
+    def enabled(self):
+        return bool(read_settings().get("release_check", DEFAULTS["release_check"]))
+
+    def shown(self):
+        """What the card may show: with the check off, the GitHub side (latest, checked, error) is dropped
+        and only what basalt itself reported stays."""
+        if self.enabled():
+            return dict(self.data)
+        return {key: value for key, value in self.data.items() if key in ("current", "commit")}
 
     def _save(self):
         try:
@@ -339,6 +352,8 @@ class Release:
 
     def refresh(self):
         """In its own thread: the network is slow when it is there at all."""
+        if not self.enabled():
+            return
         if self.data.get("latest") and time.time() - self.data.get("checked", 0) < self.EVERY:
             return
         try:
@@ -426,7 +441,9 @@ class Collector(threading.Thread):
                 self.state = self.snapshot()
             except Exception as e:                             # keep the last snapshot and go on
                 log(f"snapshot failed: {e!r}")
-            if not self.release.data.get("latest") or time.time() - self.release.data.get("checked", 0) >= Release.EVERY:
+            if self.release.enabled() and (
+                    not self.release.data.get("latest")
+                    or time.time() - self.release.data.get("checked", 0) >= Release.EVERY):
                 threading.Thread(target=self.release.refresh, daemon=True).start()
             time.sleep(max(0.2, self.INTERVAL - (time.time() - started)))
 
@@ -480,7 +497,7 @@ class Collector(threading.Thread):
             "slots": slots,
             **self.measured,
             "trend": {key: list(values) for key, values in self.trend.items()},
-            "release": dict(self.release.data),
+            "release": self.release.shown(),
         }
 
 

@@ -71,6 +71,7 @@ they take effect without a restart:
 |---|---|---|
 | `server` | `http://127.0.0.1:8080` | where the basalt server answers |
 | `watchdog_show` | `true` | whether the watchdog panel is shown (also in the right-click menu) |
+| `release_check` | `true` | whether to check GitHub for a newer release (off: the card shows only the running version and never touches the network) |
 | `watchdog_log` | `<widget folder>\watchdog\watchdog.log` | where the watchdog's log lives (see below) |
 | `watchdog_heartbeat` | `<widget folder>\watchdog\watchdog.heartbeat` | where the watchdog's heartbeat lives |
 
@@ -108,7 +109,8 @@ That creates a scheduled task named "Basalt Watchdog" (every 5 minutes). Remove 
 | newest release | the GitHub API (every 6 h, cached in a local `release.json`) |
 
 - **Nothing is uploaded anywhere**: every number comes from the local basalt endpoints and Windows
-  APIs; the only request that leaves the machine asks GitHub for the newest release.
+  APIs; the only request that leaves the machine asks GitHub for the newest release (set
+  `release_check` to `false` to turn that off too - then nothing ever leaves the machine).
 - The watchdog and the widget talk through two local files (a log and a heartbeat) and nothing else.
 
 ## Troubleshooting

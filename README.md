@@ -59,6 +59,7 @@ pythonw basalt-widget.pyw
 |---|---|---|
 | `server` | `http://127.0.0.1:8080` | basalt 服务的地址 |
 | `watchdog_show` | `true` | 是否显示看门狗面板（右键菜单里也有这个开关） |
+| `release_check` | `true` | 是否自动检查 GitHub 上的新版本（关闭后卡片只显示当前版本，完全不再出网） |
 | `watchdog_log` | `<小组件目录>\watchdog\watchdog.log` | 看门狗日志路径（见下文） |
 | `watchdog_heartbeat` | `<小组件目录>\watchdog\watchdog.heartbeat` | 看门狗心跳路径 |
 
@@ -90,7 +91,8 @@ powershell -ExecutionPolicy Bypass -File install-watchdog.ps1 -BasaltDir D:\basa
 | 内存、CPU、basalt 进程 | Windows API |
 | 最新版本 | GitHub API（每 6 小时一次，缓存在本地 `release.json`） |
 
-- **不上传任何数据**：所有数字都来自本机的 basalt 接口和 Windows API；唯一出网请求是查 GitHub 的最新发布版本。
+- **不上传任何数据**：所有数字都来自本机的 basalt 接口和 Windows API；唯一出网请求是查 GitHub 的最新发布版本
+  （`release_check` 设为 `false` 可关掉，关掉后完全不出网）。
 - 看门狗与小组件之间只通过两个本地文件（日志 + 心跳）交流。
 
 ## 排查
