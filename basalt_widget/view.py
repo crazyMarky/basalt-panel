@@ -407,21 +407,16 @@ class Card:
     def header(self):
         cv = self.cv
         top = self.y
-        text, colour, background, edge, dot, _ = status_pill(self.st)
-        # the brand tile: the tray icon's look redrawn as vectors - a deep tile, a bold "b", the green dot
-        tx, ty, s = X0 + 1, top + 2, 19
-        cv.fill_round(tx, ty, s, s, 5, CHIP)
-        cv.stroke_round(tx + .5, ty + .5, s - 1, s - 1, 4.5, TRACK)
-        cv.text(tx + 3.5, ty - 1, [run("b", 14, TEXT, BOLD)])
-        cv.fill_circle(tx + 14, ty + 13.5, 2.6, GREEN)
-        brand_w = cv.text(X0 + 26, top - 3, [run("basalt", 17, TEXT, SEMIBOLD)])
+        text, colour, background, edge, dot, brand_dot = status_pill(self.st)
+        cv.fill_circle(X0 + 5, top + 11, 5, brand_dot)
+        brand_w = cv.text(X0 + 16, top - 3, [run("basalt", 17, TEXT, SEMIBOLD)])
 
         current, latest = self.rel.get("current"), self.rel.get("latest")
         try:
             newer = bool(current and latest and tuple(map(int, latest.split("."))) > tuple(map(int, current.split("."))))
         except ValueError:                                      # a tag that is not three numbers
             newer = False
-        x = self.badge(X0 + 26 + brand_w + 9, top, f"v{current}" if current else "v—", CHIP, TRACK, HAIRLINE)
+        x = self.badge(X0 + 16 + brand_w + 9, top, f"v{current}" if current else "v—", CHIP, TRACK, HAIRLINE)
         if newer:
             _, background, edge = pill(AMBER_TEXT, .12, .28)
             self.badge(x + 6, top, f"新版 v{latest}", AMBER_TEXT, background, edge)
