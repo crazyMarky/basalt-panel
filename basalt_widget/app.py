@@ -361,9 +361,10 @@ class Widget:
         save_settings(self.settings)
 
     def apply_click_through(self):
-        """鼠标穿透: the card is always on top, so it can cover what you want to click - with this on, the
-        mouse falls straight through the card (its own buttons, dragging and hover included); only the
-        tray menu is left in charge. WS_EX_TRANSPARENT on a layered window does exactly that."""
+        """Mouse pass-through: the card is always on top, so it can cover what you want to click - with
+        this on, the mouse falls straight through the card (its own buttons, dragging and hover
+        included); only the tray menu is left in charge. WS_EX_TRANSPARENT on a layered window does
+        exactly that. The toggle lives in the tray menu and settings.json remembers it."""
         ex = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
         if self.settings["click_through"]:
             ex |= WS_EX_TRANSPARENT

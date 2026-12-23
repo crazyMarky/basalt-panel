@@ -38,18 +38,22 @@ in the right-click menu under 主题 (theme):
 - **GPU**: video memory and what is inside it (expert weights / KV cache / the rest), utilization,
   temperature, power, and the last minute's trend
 - **Memory**: physical memory, the basalt processes, CPU, commit charge, and their trend
-- **Recent requests**: the last 8 as bars - the figure at the right of a bar is that request's
-  whole duration, in seconds; blue for the time spent reading the prompt, violet for writing the
-  reply; **click a bar** for that request's full record
+- **Recent requests**: the last 8, one sentence each - time, a verdict, and the whole duration on the
+  right. Quiet grey when all was well (what it wrote, how fast); amber when something needs a look - a
+  first token stalled on re-reading tens of thousands of tokens, generation dragged down by a busy GPU,
+  an interrupted request in red. The caption sums the window (count, reuse, waiting); **click any line**
+  for that request's full record (16 fields)
 - **Totals**: request count, input tokens, cache reuse, uptime
-- **Today and the last 7 days**: today's requests, input and output tokens and cost, plus a stacked
-  chart of the week (cache reuse against new tokens, today highlighted). The data lives in the
-  widget's own `history.sqlite3` and survives restarts of both basalt and the widget - basalt's own
-  counters start at the server's start and its request window holds ten
+- **Today**: today's requests, input and output tokens, and the **day's average generation speed**
+  as the fourth tile, plus a summary line - median time to the first token, median whole duration,
+  the last seven days' request count. The data lives in the widget's own `history.sqlite3` and
+  survives restarts of both basalt and the widget - basalt's own counters start at the server's
+  start and its request window holds ten. A local deployment watches speed and efficiency, not bills
 - **Watchdog** (optional, see below): guard state, last patrol, interventions today; the menu can
   install, patrol, stop and remove it
 - **Tray**: an icon in the notification area - left-click hides or shows the card, right-click opens
-  the same menu; the service coming back, the watchdog restarting it, a newer basalt, or video memory
+  the same menu (with 鼠标穿透 / mouse pass-through - when the always-on-top card covers something you
+  want to click, the mouse falls straight through); the service coming back, the watchdog restarting it, a newer basalt, or video memory
   and temperature crossing their thresholds raise a balloon that never takes the focus
 
 The data comes mainly from the console's state stream (`/api/state/stream`, one persistent
@@ -104,7 +108,7 @@ they take effect without a restart:
 | `notify` | `true` | the tray's balloons (see below); also a menu toggle |
 | `alert_vram` | `95` | the video-memory share, in percent, that raises a balloon (at most once every half hour) |
 | `alert_temp` | `80` | the GPU temperature, in °C, that raises a balloon |
-| `cost_in` | (none) | the price of a million input tokens in US dollars, for "today's cost"; basalt's own price wins when it has one |
+| `cost_in` | (none) | the price of a million input tokens in US dollars. The card no longer shows cost; the price only backs re-pricing and exports of `history.sqlite3` |
 | `cost_out` | (none) | the price of a million output tokens; same |
 | `history_keep` | `90` | how many days `history.sqlite3` keeps |
 | `basalt_dir` | (none) | where basalt is deployed; the menu's watchdog install asks for it |
@@ -115,15 +119,16 @@ they take effect without a restart:
 Without a watchdog installed the panel simply says 未运行 (not running) - that is perfectly normal;
 the watchdog is optional.
 
-## History, cost and notifications
+## History and notifications
 
 - **History**: basalt's counters start at the server's start and its request window holds ten. The
   widget folds its counters into `history.sqlite3` every five seconds and keeps every request it saw,
-  so "today and the last 7 days" outlive restarts of both. Delete the file to start over; the first
+  so the today block outlives restarts of both. Delete the file to start over; the first
   day is counted from the moment the widget is installed.
-- **Cost**: the file holds raw counters, so **changing the price re-prices the whole history** on the
-  next read. The formula is basalt's own: a prompt splits into cache writes and cache hits at the
-  input price, and what was written at the output price. With no price set the tile shows a dash.
+- **Prices**: the file holds raw counters, so changing `cost_in` / `cost_out` re-prices the whole
+  history on the next read. The formula is basalt's own: a prompt splits into cache writes and cache
+  hits at the input price, and what was written at the output price. The panel shows no cost - what a
+  local deployment watches is speed and efficiency, not a bill.
 - **Notifications**: the service coming back from a stop, the model finishing its load, the watchdog
   restarting basalt, a newer basalt on GitHub, video memory or temperature crossing their thresholds -
   each is a balloon in the tray, never stealing the focus. From the command line:
@@ -167,7 +172,7 @@ menu's 关于 puts the same two lines, with the repository address, on the clipb
 | GPU | NVML from the display driver (nvml.dll), falling back to nvidia-smi |
 | memory, CPU, basalt processes | Windows APIs |
 | newest release | the GitHub API (every 6 h, cached in a local `release.json`) |
-| today and the last 7 days, request records | the widget's own `history.sqlite3` (sqlite3 from the standard library) |
+| today, request records | the widget's own `history.sqlite3` (sqlite3 from the standard library) |
 
 - **Nothing is uploaded anywhere**: every number comes from the local basalt endpoints and Windows
   APIs; the only request that leaves the machine asks GitHub for the newest release (set

@@ -407,7 +407,7 @@ class Card:
     def header(self):
         cv = self.cv
         top = self.y
-        text, colour, background, edge, dot, brand_dot = status_pill(self.st)
+        text, colour, background, edge, dot, _ = status_pill(self.st)
         # the brand tile: the tray icon's look redrawn as vectors - a deep tile, a bold "b", the green dot
         tx, ty, s = X0 + 1, top + 2, 19
         cv.fill_round(tx, ty, s, s, 5, CHIP)
@@ -698,7 +698,7 @@ class Card:
         if agg.get("wait"):
             head.append(f"等待共 {agg['wait'] / 60:.1f} 分" if agg["wait"] >= 60 else f"等待共 {agg['wait']:.0f} 秒")
         self.section("最近请求", [run("点击看明细", LABEL, FAINT)],
-                     legend=(((" · ".join(head)), None),) if head else None)
+                     legend=((" · ".join(head), None),) if head else None)
         for index in range(rows):
             top = self.y + index * 13 + 3
             row = recent[index] if index < len(recent) else None
