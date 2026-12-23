@@ -679,26 +679,44 @@ class Card:
                     (f"{cpu:.0f}%" if cpu is not None else "—", "CPU 负载", TEXT)])
 
     def request_log(self):
-        """The last requests as plain sentences, newest at the bottom. A quiet line says what the request
-        did; an amber line says what it was slow at - re-reading a context the cache had lost, generation
-        dragged down by a busy GPU, or an interrupted one. The header sums the recent window in three
-        figures. Clicking a line opens it in full."""
+        """The last requests as stacked time bars, newest on top: blue for reading the prompt, violet for
+        writing the reply, on ONE printed linear scale - the ticks above the bars say what their length
+        spans, so a bar is read the way a chart is. A row that outruns the scale draws full width; the
+        true seconds always sit on the right, and a row that deserves a look gets an amber note instead
+        of them (a first token stalled on re-reading a lost context, generation dragged down by a busy
+        GPU, an interruption). Clicking a row opens its full record."""
         cv, rows = self.cv, 8
-        recent = list((self.st.get("history") or {}).get("recent") or [])[:rows][::-1]
+        recent = list((self.st.get("history") or {}).get("recent") or [])[:rows]
         opened = self._opened(recent)
         if opened is not None:
             self.request_detail(opened)
             return
-        agg = (self.st.get("history") or {}).get("agg") or {}
-        head = []
-        if agg.get("count"):
-            head.append(f"{agg['count']} 根")
-        if agg.get("reused") is not None:
-            head.append(f"复用 {agg['reused']:.1%}")
-        if agg.get("wait"):
-            head.append(f"等待共 {agg['wait'] / 60:.1f} 分" if agg["wait"] >= 60 else f"等待共 {agg['wait']:.0f} 秒")
+        history = self.st.get("history") or {}
+        agg = history.get("agg") or {}
+        reuse = f"{agg['reused']:.1%} 复用" if agg.get("reused") is not None else "复用 —"
         self.section("最近请求", [run("点击看明细", LABEL, FAINT)],
-                     legend=((" · ".join(head), None),) if head else None)
+                     legend=((reuse, None), ("读入", BLUE), ("生成", VIOLET_LIGHT)))
+
+        bar_x, bar_right = X0 + 42, X1 - 112
+        bar_w = bar_right - bar_x
+        durs = sorted((r.get("duration_s") or 0) for r in recent)
+        median = (durs[len(durs) // 2] + durs[max(len(durs) // 2 - 1, 0)]) / 2 if durs else 4.0
+        ceiling = next((c for c in (10, 30, 60, 120, 300, 600) if c >= median * 6), 600)
+
+        scale_y = self.y + 1
+        label = lambda t: f"{t:g} s" if t < 120 else f"{t / 60:g} 分"
+        cv.text(bar_x, scale_y, [run("0", 9, FAINT)])
+        cv.text(bar_x + bar_w / 2, scale_y, [run(label(ceiling / 2), 9, FAINT)], align="center")
+        cv.text(bar_right, scale_y, [run(label(ceiling), 9, FAINT)], align="right")
+        tail = []
+        if agg.get("count"):
+            tail.append(f"{agg['count']} 根")
+        if agg.get("wait"):
+            tail.append(f"等待共 {agg['wait'] / 60:.1f} 分" if agg["wait"] >= 60 else f"等待共 {agg['wait']:.0f} 秒")
+        if tail:
+            cv.text(X1, scale_y, [run(" · ".join(tail), 9, FAINT)], align="right")
+        self.y += cv.line_height(9) + 6
+
         for index in range(rows):
             top = self.y + index * 13 + 3
             row = recent[index] if index < len(recent) else None
@@ -707,32 +725,40 @@ class Card:
             name = f"req:{row.get('id')}"
             self.hits[name] = (X0, top - 3, CW, 13)
             hovered = self.hover == name
-            tone = TEXT if hovered else MUTED
-            runs = [run(clock(row["time"]), LABEL, FAINT if not hovered else TEXT)]
-            ttft, decode, out = row.get("ttft_s"), row.get("decode_tok_s"), row.get("output_tokens") or 0
-            re_read = (row.get("prompt_tokens") or 0) - (row.get("reused") or 0)
-            if row.get("finish") and row["finish"] != "stop":
-                runs.append(run(f"中断（{row['finish']}）", LABEL, RED_TEXT))
-            elif (ttft or 0) >= 2.5:
-                if re_read >= 5000:
-                    k = re_read / 1000
-                    runs.append(run(f"首字 {ttft:.0f} 秒 · 重读 {k:.0f}K" if k >= 10 else f"首字 {ttft:.1f} 秒 · 重读 {k:.1f}K",
-                                    LABEL, AMBER_TEXT))
-                elif (row.get("prompt_tokens") or 0) >= 100000:
-                    runs.append(run(f"首字 {ttft:.0f} 秒 · {(row['prompt_tokens'] + 5000) // 10000} 万字上下文",
-                                    LABEL, AMBER_TEXT))
-                else:
-                    runs.append(run(f"首字 {ttft:.1f} 秒", LABEL, AMBER_TEXT))
-            elif decode is not None and decode < 60 and out >= 200:
-                runs.append(run(f"生成仅 {decode:.0f} 字/秒 · GPU 被挤", LABEL, AMBER_TEXT))
-            else:
-                runs.append(run(f"生成 {out:,} 字 · {decode:.0f} 字/秒" if decode is not None else "生成 —",
-                                LABEL, tone))
-            cv.text(X0, top - 3, runs)
+            cv.text(X0, top - 3, [run(clock(row["time"])[:5], LABEL, TEXT if hovered else FAINT)])
             whole = row.get("duration_s") or 0
-            label = f"{whole:.1f} s" if whole < 10 else f"{whole:.0f} s"
-            cv.text(X1, top - 3, [run(label, LABEL, MUTED)], align="right")
+            read = min((row.get("prompt_ms") or 0) / 1000, whole)
+            width = min(whole / ceiling, 1.0) * bar_w
+            read_w = min(read / ceiling, 1.0) * bar_w
+            if read_w > 0:
+                cv.fill_round(bar_x, top, max(read_w, 2), 5, 2.5, fade(BLUE, .95))
+            if width - read_w > 0:
+                cv.fill_round(bar_x + read_w, top, width - read_w, 5, 2.5, fade(VIOLET_LIGHT, .95))
+            if whole > ceiling:                       # beyond the printed scale: a break notch at the end
+                cv.fill_rect(bar_x + bar_w - 6, top, 4, 5, PANEL)
+            verdict, tone = self.row_note(row, hovered)
+            cv.text(X1, top - 3, [run(verdict, LABEL, tone)], align="right")
         self.y += rows * 13 + 10
+
+    def row_note(self, row, hovered):
+        """The right-hand note of one row: amber when the row deserves a look - the first token stalled
+        on re-reading a context the cache had lost, generation dragged down by a busy GPU, an interrupted
+        one - else the whole duration, quiet."""
+        ttft, decode, out = row.get("ttft_s"), row.get("decode_tok_s"), row.get("output_tokens") or 0
+        re_read = (row.get("prompt_tokens") or 0) - (row.get("reused") or 0)
+        if row.get("finish") and row["finish"] != "stop":
+            return "中断", RED_TEXT
+        if (ttft or 0) >= 2.5:
+            if re_read >= 5000:
+                k = re_read / 1000
+                return (f"重读 {k:.0f}K" if k >= 10 else f"重读 {k:.1f}K"), AMBER_TEXT
+            if (row.get("prompt_tokens") or 0) >= 100000:
+                return f"{(row['prompt_tokens'] + 5000) // 10000} 万字上下文", AMBER_TEXT
+            return f"首字 {ttft:.0f} 秒", AMBER_TEXT
+        if decode is not None and decode < 60 and out >= 200:
+            return f"仅 {decode:.0f} 字/秒", AMBER_TEXT
+        whole = row.get("duration_s") or 0
+        return (f"{whole:.1f} s" if whole < 10 else f"{whole:.0f} s"), (TEXT if hovered else MUTED)
 
     def _opened(self, requests):
         """The request whose details are open: one of the bars on the card, or one history.sqlite3 kept

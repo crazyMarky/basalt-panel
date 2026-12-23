@@ -38,11 +38,12 @@ in the right-click menu under 主题 (theme):
 - **GPU**: video memory and what is inside it (expert weights / KV cache / the rest), utilization,
   temperature, power, and the last minute's trend
 - **Memory**: physical memory, the basalt processes, CPU, commit charge, and their trend
-- **Recent requests**: the last 8, one sentence each - time, a verdict, and the whole duration on the
-  right. Quiet grey when all was well (what it wrote, how fast); amber when something needs a look - a
-  first token stalled on re-reading tens of thousands of tokens, generation dragged down by a busy GPU,
-  an interrupted request in red. The caption sums the window (count, reuse, waiting); **click any line**
-  for that request's full record (16 fields)
+- **Recent requests**: the last 8 as stacked time bars (blue = reading the prompt, violet = writing the
+  reply) drawn on ONE printed scale - the ticks above the bars (0 / midpoint / ceiling, adapting to the
+  recent window) say what a bar's length means, so waiting is read the way a chart is. Newest on top;
+  a row that outruns the scale draws full width with a break notch. The right-hand note is the whole
+  duration, turning amber when a row deserves a look - re-reading tokens, a dragged-down GPU, an
+  interrupted request in red. **Click any row** for the full record (16 fields)
 - **Totals**: request count, input tokens, cache reuse, uptime
 - **Today**: today's requests, input and output tokens, and the **day's average generation speed**
   as the fourth tile, plus a summary line - median time to the first token, median whole duration,
