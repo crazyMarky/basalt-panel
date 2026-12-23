@@ -8,8 +8,8 @@ inside basalt's 0.10 series, and the first panel for basalt 0.11 is 0.11.0.
     python -m basalt_widget --version        what is running
 """
 
-MAJOR_MINOR = "0.10"            # the basalt series this panel is built for
-PATCH = 4                       # the panel's own releases inside that series
+MAJOR_MINOR = "0.11"            # the basalt series this panel is built for
+PATCH = 0                       # the panel's own releases inside that series
 VERSION = f"{MAJOR_MINOR}.{PATCH}"
 REPO = "https://github.com/crazyMarky/basalt-panel"
 

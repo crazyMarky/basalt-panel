@@ -639,8 +639,12 @@ class Collector(threading.Thread):
             slots = None
         else:
             metrics, status, slots = self.basalt.keep["metrics"], None, None
+        # basalt 0.11 moved the version up to a top-level "build" {"version", "commit"}; 0.10 kept it
+        # inside metrics.engine ("version", and the engine's own self-report under "engine")
         engine = (metrics or {}).get("engine") or {}
-        self.release.saw(engine.get("version"), engine.get("commit"))
+        build = (metrics or {}).get("build") or {}
+        self.release.saw(build.get("version") or engine.get("engine") or engine.get("version"),
+                         build.get("commit") or engine.get("commit"))
         self._remember(metrics, now)
         return {
             "now": now,
@@ -750,14 +754,15 @@ def sample(kind="busy", slot_count=None):
         "watchdog": {"age": 42, "today": 1, "last": {"time": "22:07", "ok": True},
                      "last_line": "restart OK: basalt is serving again"},
         "watchdog_show": True,
-        "release": {"current": "0.10.0", "commit": "a4cfc94f", "latest": "0.10.0", "checked": now - 7200},
+        "release": {"current": "0.11.0", "commit": "14a54d7236", "latest": "0.11.0", "checked": now - 7200},
         "history": history_sample(now),
         "slot_count": n,
         "slots": [slot_row(0, "decoding", 166.2, 263177, 263177, 263724)]
                  + ([slot_row(1, "prefill", 0, 422859, 204800, 204800)] if n > 1 else [])
                  + [slot_row(i, "idle", 0, 0, 0, 410073 if i == 2 else 0) for i in range(2, n)],
         "metrics": {
-            "engine": {"model": "qwen4-35b-a3b", "max_context": 442368, "version": "0.10.0", "commit": "a4cfc94f",
+            "build": {"version": "0.11.0", "commit": "14a54d7236"},
+            "engine": {"model": "qwen4-35b-a3b", "max_context": 442368, "engine": "0.11.0", "commit": "14a54d7236",
                        "batch_slots": n},
             "live": {"state": "generating", "tok_s": 166.2, "phase": "answering", "queued": 0,
                      "slots": {"total": n, "active": 2 if n > 1 else 1},
@@ -803,7 +808,7 @@ def sample(kind="busy", slot_count=None):
         common["mem"]["avail"] = 29.2 * gb
         common["trend"] = {"util": wave(2, .5), "power": wave(18, .8), "temp": wave(40, .4), "ram": wave(17.9, .05),
                            "basalt": [], "cpu": wave(5, 2)}
-        common["release"] = {"current": "0.10.0", "commit": "a4cfc94f", "latest": "0.10.1", "checked": now - 600}
+        common["release"] = {"current": "0.11.0", "commit": "14a54d7236", "latest": "0.11.1", "checked": now - 600}
     else:
         common["service"] = "up"
     return common
