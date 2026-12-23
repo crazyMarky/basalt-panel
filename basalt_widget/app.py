@@ -38,6 +38,7 @@ HWND_TOPMOST, HWND_NOTOPMOST = wt.HWND(-1), wt.HWND(-2)
 GWL_EXSTYLE = -20
 WS_POPUP = 0x80000000
 WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_NOACTIVATE = 0x00080000, 0x00000080, 0x00000008, 0x08000000
+WS_EX_TRANSPARENT = 0x00000020                               # the mouse falls straight through the window
 IDC_ARROW, IDC_HAND = 32512, 32649
 MF_STRING, MF_CHECKED, MF_POPUP, MF_SEPARATOR = 0x0000, 0x0008, 0x0010, 0x0800
 TPM_RIGHTBUTTON, TPM_RETURNCMD = 0x0002, 0x0100
@@ -46,6 +47,7 @@ CS_DBLCLKS = 0x0008
 SC_MAXIMIZE = 0xF030
 MENU_TOPMOST, MENU_AUTOSTART, MENU_WATCHDOG, MENU_CONSOLE, MENU_QUIT = 1, 2, 3, 4, 5
 MENU_NOTIFY, MENU_SHOW, MENU_ABOUT = 6, 7, 8
+MENU_CLICKTHROUGH = 9
 MENU_THEME = 100                                           # 100, 101, ... are the theme choices
 MENU_OPACITY = 200                                          # 200, 201, ... are the opacity choices
 WD_INSTALL, WD_RUN, WD_END, WD_REMOVE, WD_LOG = 300, 301, 302, 303, 304
@@ -123,7 +125,8 @@ def load_settings():
     except (OSError, ValueError):
         data = {}
     settings = {"x": None, "y": None, "mode": view.COMPACT, "topmost": True, "opacity": 255,
-                "watchdog_show": True, "notify": True, "theme": view.THEME_NAMES[0][0]}
+                "watchdog_show": True, "notify": True, "click_through": False,
+                "theme": view.THEME_NAMES[0][0]}
     settings.update({key: value for key, value in data.items() if key in settings} if isinstance(data, dict) else {})
     if settings["mode"] not in (view.COMPACT, view.DETAILED):
         settings["mode"] = view.COMPACT
@@ -133,6 +136,7 @@ def load_settings():
         settings["theme"] = view.THEME_NAMES[0][0]
     settings["watchdog_show"] = bool(settings["watchdog_show"])
     settings["notify"] = bool(settings["notify"])
+    settings["click_through"] = bool(settings["click_through"])
     return settings
 
 
@@ -356,6 +360,17 @@ class Widget:
                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
         save_settings(self.settings)
 
+    def apply_click_through(self):
+        """鼠标穿透: the card is always on top, so it can cover what you want to click - with this on, the
+        mouse falls straight through the card (its own buttons, dragging and hover included); only the
+        tray menu is left in charge. WS_EX_TRANSPARENT on a layered window does exactly that."""
+        ex = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+        if self.settings["click_through"]:
+            ex |= WS_EX_TRANSPARENT
+        else:
+            ex &= ~WS_EX_TRANSPARENT
+        user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex)
+
     def popup_menu(self, x, y, client=True):
         """The menu at the mouse: client pixels from the card, screen pixels from the tray. A menu closes on a
         click outside only while its owner is in the foreground, and this window never is: the no-activate
@@ -367,6 +382,7 @@ class Widget:
             user32.AppendMenuW(menu, MF_STRING, MENU_SHOW, "显示卡片" if self.hidden else "隐藏卡片")
             user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, flag(self.settings["topmost"]), MENU_TOPMOST, "置顶显示")
+        user32.AppendMenuW(menu, flag(self.settings["click_through"]), MENU_CLICKTHROUGH, "鼠标穿透（忽略点击）")
         user32.AppendMenuW(menu, flag(STARTUP_SHORTCUT.exists()), MENU_AUTOSTART, "登录时自动启动")
         user32.AppendMenuW(menu, flag(self.settings["watchdog_show"]), MENU_WATCHDOG, "显示看门狗面板")
         user32.AppendMenuW(menu, flag(self.settings["notify"]), MENU_NOTIFY, "事件通知")
@@ -456,6 +472,10 @@ class Widget:
     def run_command(self, command):
         if command == MENU_TOPMOST:
             self.set_topmost(not self.settings["topmost"])
+        elif command == MENU_CLICKTHROUGH:
+            self.settings["click_through"] = not self.settings["click_through"]
+            self.apply_click_through()
+            save_settings(self.settings)
         elif command == MENU_AUTOSTART:
             if not set_autostart(not STARTUP_SHORTCUT.exists()):
                 log("could not change the Start-up shortcut")
@@ -612,6 +632,7 @@ class Widget:
         for title, body in self.pending:                       # what happened while the window came up
             self.tray.balloon(title, body)
         self.pending.clear()
+        self.apply_click_through()                             # in case settings.json already has it on
         # The snapshot is replaced whenever basalt pushes a frame (at least once a second, at once when a
         # request changes phase); this only decides how soon after that the card is repainted.
         user32.SetTimer(self.hwnd, 1, 100, None)

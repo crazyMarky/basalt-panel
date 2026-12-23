@@ -408,15 +408,20 @@ class Card:
         cv = self.cv
         top = self.y
         text, colour, background, edge, dot, brand_dot = status_pill(self.st)
-        cv.fill_circle(X0 + 5, top + 11, 5, brand_dot)
-        brand_w = cv.text(X0 + 16, top - 3, [run("basalt", 17, TEXT, SEMIBOLD)])
+        # the brand tile: the tray icon's look redrawn as vectors - a deep tile, a bold "b", the green dot
+        tx, ty, s = X0 + 1, top + 2, 19
+        cv.fill_round(tx, ty, s, s, 5, CHIP)
+        cv.stroke_round(tx + .5, ty + .5, s - 1, s - 1, 4.5, TRACK)
+        cv.text(tx + 3.5, ty - 1, [run("b", 14, TEXT, BOLD)])
+        cv.fill_circle(tx + 14, ty + 13.5, 2.6, GREEN)
+        brand_w = cv.text(X0 + 26, top - 3, [run("basalt", 17, TEXT, SEMIBOLD)])
 
         current, latest = self.rel.get("current"), self.rel.get("latest")
         try:
             newer = bool(current and latest and tuple(map(int, latest.split("."))) > tuple(map(int, current.split("."))))
         except ValueError:                                      # a tag that is not three numbers
             newer = False
-        x = self.badge(X0 + 16 + brand_w + 9, top, f"v{current}" if current else "v—", CHIP, TRACK, HAIRLINE)
+        x = self.badge(X0 + 26 + brand_w + 9, top, f"v{current}" if current else "v—", CHIP, TRACK, HAIRLINE)
         if newer:
             _, background, edge = pill(AMBER_TEXT, .12, .28)
             self.badge(x + 6, top, f"新版 v{latest}", AMBER_TEXT, background, edge)
@@ -604,7 +609,7 @@ class Card:
         temp = g.get("temp") if g else None
         if not self.detailed:
             self.section("GPU 显存", [run(f"{used:.1f} / {total:.1f} GB" if g else "—", LABEL, MUTED)])
-            self.bar(ratio, RED if hot else AMBER, RED if hot else AMBER_LIGHT)
+            self.bar(ratio, RED if hot else BLUE, RED if hot else BLUE_LIGHT)
             self.y += 7
             self.triple([("利用率 ", f"{g['util']:.0f}%" if g else None, TEXT),
                          ("温度 ", f"{temp:.0f}°C" if temp is not None else None, AMBER_TEXT if temp is not None and temp >= 80 else TEXT),
@@ -620,9 +625,9 @@ class Card:
                    [(f"{g['util']:.0f}%", "利用率", TEXT),
                     (f"{temp:.0f}°C", "温度", AMBER_TEXT if temp is not None and temp >= 80 else TEXT),
                     (f"{g['power']:.0f} W", f"功耗 · 上限 {limit:.0f} W", TEXT)])
-        self.bar(ratio, RED if hot else AMBER, RED if hot else AMBER_LIGHT)
+        self.bar(ratio, RED if hot else BLUE, RED if hot else BLUE_LIGHT)
         parts = self.vram_parts(g, ratio)
-        legend = [("显存", AMBER_LIGHT), (f"{used:.1f} / {total:.1f} GB", None)] + parts
+        legend = [("显存", BLUE_LIGHT), (f"{used:.1f} / {total:.1f} GB", None)] + parts
         self.legend(X0, self.y, legend)
         self.y += self.cv.line_height(LABEL) + 12
 
@@ -645,7 +650,7 @@ class Card:
             left += share
         cv.restore(state)
         rest = gb(g["mem_used"]) - sum(gb(parts.get(key)) for key in ("experts", "kv", "other"))   # other programs
-        legend.append((f"其他 {rest:.1f}G" if rest >= 1 else f"其他 {rest * 1024:.0f}M", AMBER_LIGHT))
+        legend.append((f"其他 {rest:.1f}G" if rest >= 1 else f"其他 {rest * 1024:.0f}M", BLUE_LIGHT))
         return legend
 
     def memory(self):
