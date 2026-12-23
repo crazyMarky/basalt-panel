@@ -614,7 +614,7 @@ class Collector(threading.Thread):
         prices = self.prices(totals)
         try:
             return {"today": self.history.today(prices), "week": self.history.week(prices, WEEK),
-                    "recent": self.history.requests(12), "prices": prices}
+                    "recent": self.history.requests(12), "agg": self.history.agg(60), "prices": prices}
         except Exception as e:
             log(f"history read: {e!r}")
             return {"today": {}, "week": [], "recent": [], "prices": prices}
@@ -727,7 +727,7 @@ def sample(kind="busy", slot_count=None):
         every field basalt's own /metrics reports, the detail view included."""
         return {"id": f"r_{15900 + index * 7}", "time": now - ago, "slot": index % n, "path": apis[index % 3],
                 "output_tokens": out, "decode_tok_s": out / max(whole - read, .1),
-                "prompt_tokens": 263177 - index * 21000, "reused": 262965 - index * 21000,
+                "prompt_tokens": 263177 - index * 21000, "reused": int((263177 - index * 21000) * .59),
                 "ttft_s": round(read * .4, 2), "prompt_ms": read * 1000, "finish": "stop",
                 "drafts_offered": out * 2, "drafts_accepted": out, "draft_len": round(3.6 - index * .11, 2),
                 "hit_rate": .59, "pcie_share": 0.0, "ssd_share": None, "duration_s": whole}
@@ -755,7 +755,9 @@ def sample(kind="busy", slot_count=None):
                      "last_line": "restart OK: basalt is serving again"},
         "watchdog_show": True,
         "release": {"current": "0.11.0", "commit": "14a54d7236", "latest": "0.11.0", "checked": now - 7200},
-        "history": history_sample(now),
+        "history": {**history_sample(now),
+                    "recent": [request(*length, index) for index, length in enumerate(lengths[:8])],
+                    "agg": {"count": 60, "reused": .993, "wait": 330.9}},
         "slot_count": n,
         "slots": [slot_row(0, "decoding", 166.2, 263177, 263177, 263724)]
                  + ([slot_row(1, "prefill", 0, 422859, 204800, 204800)] if n > 1 else [])

@@ -673,34 +673,58 @@ class Card:
                     (f"{own:.1f} GB" if own is not None else "—", "basalt 进程", VIOLET_LIGHT),
                     (f"{cpu:.0f}%" if cpu is not None else "—", "CPU 负载", TEXT)])
 
-    def request_bars(self):
-        """The last requests as bars: the time reading the prompt and the time writing the reply, longest
-        first in time (newest at the bottom), on a square-root scale: a request that reads a 400K prompt
-        takes minutes, one that does not takes seconds. The figure at the right of a bar is that request's
-        whole duration in seconds; the two colours say how it split. Clicking a bar opens it in full."""
+    def request_log(self):
+        """The last requests as plain sentences, newest at the bottom. A quiet line says what the request
+        did; an amber line says what it was slow at - re-reading a context the cache had lost, generation
+        dragged down by a busy GPU, or an interrupted one. The header sums the recent window in three
+        figures. Clicking a line opens it in full."""
         cv, rows = self.cv, 8
-        requests = self.req["recent"][:rows][::-1]
-        opened = self._opened(requests)
+        recent = list((self.st.get("history") or {}).get("recent") or [])[:rows][::-1]
+        opened = self._opened(recent)
         if opened is not None:
             self.request_detail(opened)
             return
+        agg = (self.st.get("history") or {}).get("agg") or {}
+        head = []
+        if agg.get("count"):
+            head.append(f"{agg['count']} 根")
+        if agg.get("reused") is not None:
+            head.append(f"复用 {agg['reused']:.1%}")
+        if agg.get("wait"):
+            head.append(f"等待共 {agg['wait'] / 60:.1f} 分" if agg["wait"] >= 60 else f"等待共 {agg['wait']:.0f} 秒")
         self.section("最近请求", [run("点击看明细", LABEL, FAINT)],
-                     legend=(("数字 = 总用时", None), ("读入", BLUE), ("生成", VIOLET_LIGHT)))
-        thick, room = 7, CW - 46
-        longest = max([(r.get("duration_s") or 0) for r in requests] + [1.0])
+                     legend=(((" · ".join(head)), None),) if head else None)
         for index in range(rows):
             top = self.y + index * 13 + 3
-            cv.fill_round(X0, top, room, thick, 3.5, HAIRLINE if self.hover == f"req:{index}" else PANEL)
-            self.hits[f"req:{index}"] = (X0, top - 3, CW, 13)
-            if index >= len(requests):
+            row = recent[index] if index < len(recent) else None
+            if row is None:
                 continue
-            whole = requests[index].get("duration_s") or 0
-            read = min((requests[index].get("prompt_ms") or 0) / 1000, whole)
-            a, b = room * math.sqrt(read / longest), room * math.sqrt(whole / longest)
-            if a > 0:
-                cv.fill_round(X0, top, max(a, 3), thick, 3.5, fade(BLUE, .9))
-            if b - a > 0:
-                cv.fill_round(X0 + a, top, max(b - a, 3), thick, 3.5, fade(VIOLET_LIGHT, .9))
+            name = f"req:{row.get('id')}"
+            self.hits[name] = (X0, top - 3, CW, 13)
+            hovered = self.hover == name
+            tone = TEXT if hovered else MUTED
+            runs = [run(clock(row["time"]), LABEL, FAINT if not hovered else TEXT)]
+            ttft, decode, out = row.get("ttft_s"), row.get("decode_tok_s"), row.get("output_tokens") or 0
+            re_read = (row.get("prompt_tokens") or 0) - (row.get("reused") or 0)
+            if row.get("finish") and row["finish"] != "stop":
+                runs.append(run(f"中断（{row['finish']}）", LABEL, RED_TEXT))
+            elif (ttft or 0) >= 2.5:
+                if re_read >= 5000:
+                    k = re_read / 1000
+                    runs.append(run(f"首字 {ttft:.0f} 秒 · 重读 {k:.0f}K" if k >= 10 else f"首字 {ttft:.1f} 秒 · 重读 {k:.1f}K",
+                                    LABEL, AMBER_TEXT))
+                elif (row.get("prompt_tokens") or 0) >= 100000:
+                    runs.append(run(f"首字 {ttft:.0f} 秒 · {(row['prompt_tokens'] + 5000) // 10000} 万字上下文",
+                                    LABEL, AMBER_TEXT))
+                else:
+                    runs.append(run(f"首字 {ttft:.1f} 秒", LABEL, AMBER_TEXT))
+            elif decode is not None and decode < 60 and out >= 200:
+                runs.append(run(f"生成仅 {decode:.0f} 字/秒 · GPU 被挤", LABEL, AMBER_TEXT))
+            else:
+                runs.append(run(f"生成 {out:,} 字 · {decode:.0f} 字/秒" if decode is not None else "生成 —",
+                                LABEL, tone))
+            cv.text(X0, top - 3, runs)
+            whole = row.get("duration_s") or 0
             label = f"{whole:.1f} s" if whole < 10 else f"{whole:.0f} s"
             cv.text(X1, top - 3, [run(label, LABEL, MUTED)], align="right")
         self.y += rows * 13 + 10
@@ -893,7 +917,7 @@ def draw(cv, st, mode, height=None, hover=None, now=None, detail=None):
     card.gpu()
     card.memory()
     if mode == DETAILED:
-        card.request_bars()
+        card.request_log()
         card.totals()
         card.today()
     card.footer()

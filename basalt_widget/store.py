@@ -294,3 +294,18 @@ class History:
                  "draft_off": "drafts_offered", "draft_acc": "drafts_accepted", "draft_len": "draft_len",
                  "ttft": "ttft_s", "duration": "duration_s", "pcie": "pcie_share", "ssd": "ssd_share"}
         return [{names[key]: value for key, value in zip(names, row)} for row in rows]
+
+    def agg(self, limit=60):
+        """The recent window as three plain figures: how many requests it holds, how much of the reading
+        the cache already held, and how long the waiting added up to - the one-line verdict the card
+        prints over the list."""
+        with self.lock:
+            try:
+                row = self.db.execute(
+                    "SELECT count(*), coalesce(sum(prompt), 0), coalesce(sum(reused), 0),"
+                    " coalesce(sum(duration), 0) FROM"
+                    " (SELECT * FROM requests ORDER BY ts DESC LIMIT ?)", (limit,)).fetchone()
+            except sqlite3.Error:
+                return {}
+        n, prompt, reused, wait = row
+        return {"count": n, "reused": reused / prompt if prompt else None, "wait": wait}
