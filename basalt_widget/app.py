@@ -297,10 +297,15 @@ class Widget:
             self.place(*self.inside_work_area(rect.left, rect.top))
         canvas = gdi.Canvas(self.surface, self.scale)
         try:
-            _, self.hits = view.draw(canvas, self.collector.state, self.mode, self.heights[self.mode],
-                                     self.hover, detail=self.detail)
+            drawn, self.hits = view.draw(canvas, self.collector.state, self.mode, self.heights[self.mode],
+                                         self.hover, detail=self.detail)
         finally:
             canvas.close()
+        if drawn != self.heights[self.mode]:       # the blank-state estimate missed a dynamic row (the
+            self.heights[self.mode] = drawn        # today summary, the request scale): fit the window
+            self.rebuild_surface()
+            rect = self.rect()
+            self.place(*self.inside_work_area(rect.left, rect.top))
         self.painted = self.collector.state
         self.surface.show(self.hwnd, round(view.RADIUS * self.scale), self.settings["opacity"])
 
