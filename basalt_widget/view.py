@@ -642,7 +642,8 @@ class Card:
         left, legend, base = X0, [], self.y - 16                 # the bar was drawn just above
         state = cv.save()
         cv.clip_round(X0, base, width, 8, 4)                    # the segments keep the bar's rounded ends
-        for name, key, colour in (("专家", "experts", VIOLET), ("KV", "kv", TEAL), ("其余", "other", SLATE)):
+        # five hues as far apart as the palette has: 蓝(显存容器) 紫(专家) 绿(KV) 灰(其余) 琥珀(其他程序)
+        for name, key, colour in (("专家", "experts", VIOLET), ("KV", "kv", GREEN), ("其余", "other", SLATE)):
             size = max(gb(parts.get(key)), 0.0)
             legend.append((f"{name} {size:.1f}G" if size >= 1 else f"{name} {size * 1024:.0f}M", colour))
             share = min(size / gb(g["mem_used"]), 1.0) * width
@@ -650,7 +651,7 @@ class Card:
             left += share
         cv.restore(state)
         rest = gb(g["mem_used"]) - sum(gb(parts.get(key)) for key in ("experts", "kv", "other"))   # other programs
-        legend.append((f"其他 {rest:.1f}G" if rest >= 1 else f"其他 {rest * 1024:.0f}M", BLUE_LIGHT))
+        legend.append((f"其他 {rest:.1f}G" if rest >= 1 else f"其他 {rest * 1024:.0f}M", AMBER))
         return legend
 
     def memory(self):
