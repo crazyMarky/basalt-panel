@@ -614,7 +614,8 @@ class Collector(threading.Thread):
         prices = self.prices(totals)
         try:
             return {"today": self.history.today(prices), "week": self.history.week(prices, WEEK),
-                    "recent": self.history.requests(12), "agg": self.history.agg(60), "prices": prices}
+                    "recent": self.history.requests(12), "agg": self.history.agg(60),
+                    "day_stats": self.history.day_stats(), "prices": prices}
         except Exception as e:
             log(f"history read: {e!r}")
             return {"today": {}, "week": [], "recent": [], "prices": prices}
@@ -757,7 +758,8 @@ def sample(kind="busy", slot_count=None):
         "release": {"current": "0.11.0", "commit": "14a54d7236", "latest": "0.11.0", "checked": now - 7200},
         "history": {**history_sample(now),
                     "recent": [request(*length, index) for index, length in enumerate(lengths[:8])],
-                    "agg": {"count": 60, "reused": .993, "wait": 330.9}},
+                    "agg": {"count": 60, "reused": .993, "wait": 330.9},
+                    "day_stats": {"count": 412, "speed_avg": 162.0, "ttft_med": 0.56, "dur_med": 4.1}},
         "slot_count": n,
         "slots": [slot_row(0, "decoding", 166.2, 263177, 263177, 263724)]
                  + ([slot_row(1, "prefill", 0, 422859, 204800, 204800)] if n > 1 else [])

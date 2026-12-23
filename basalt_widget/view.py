@@ -801,75 +801,37 @@ class Card:
         self.y += self.cv.line_height(LABEL) + 12
 
     def today(self):
-        """What the widget remembered: today's counters and the last seven days. basalt keeps its own only
-        since the server started, and only the last ten requests; history.sqlite3 keeps these."""
+        """What the widget remembered of today: the volume it served and, as plain figures, how fast - the
+        things a local deployment actually watches. basalt keeps its own counters only since the server
+        started, and only the last ten requests; history.sqlite3 keeps these."""
         cv = self.cv
         history = self.st.get("history") or {}
         day = history.get("today") or {}
         drafts = day.get("drafts") or {}
-        prices = history.get("prices") or (0, 0)
         reuse, accepted = day.get("reuse"), drafts.get("rate")
         parts = [f"复用 {reuse:.1%}" if reuse is not None else "复用 —",
                  f"草稿接受 {accepted:.1%}" if accepted is not None else "草稿接受 —"]
-        title = "今日 · 近 7 天"
-        room = CW - cv.width([run(title, LABEL, DIM)]) - 14               # the title is on the left
-        while len(parts) > 1 and cv.width([run(" · ".join(parts), LABEL, FAINT)]) > room:
-            parts.pop()                                                   # the least important goes first
-        self.section(title, [run(" · ".join(parts), LABEL, FAINT)])
-        cost = day.get("cost")
+        self.section("今日", [run(" · ".join(parts), LABEL, FAINT)])
+        stats = history.get("day_stats") or {}
+        speed = stats.get("speed_avg")
         self.tiles([(count(day.get("requests")), "今日请求", TEXT),
                     (toks(day.get("prompt")), "今日输入 tok", TEXT),
                     (toks(day.get("written")), "今日输出 tok", TEXT),
-                    (f"${cost:,.2f}" if cost is not None else "—", "今日成本",
-                     GREEN_TEXT if cost is not None else None)], height=42)
-        self.week_chart(history.get("week") or [], bool(day.get("priced")))
-
-    def week_chart(self, week, priced=False):
-        """The last seven days as stacked bars: the tokens the cache already held (teal) under the ones it
-        did not (blue), today's bar in full colour. basalt's own history is a minute long; this is the
-        widget's, and it outlives both the server and the widget being restarted."""
-        cv = self.cv
-        top, height = self.y, 34
-        rows = [row for row in week if isinstance(row, dict)][-7:]
-        cv.fill_round(X0, top, CW, height, 8, PANEL)
-        cv.line(X0 + 8, top + height / 2, X1 - 8, top + height / 2, GRID)
-        peak = max([max(row.get("prompt") or 0 for row in rows)] + [1]) if rows else 0
-        if rows:
-            slot, usable = CW / len(rows), height - 8
-            bar = min(slot - 16, 26)
-            for index, row in enumerate(rows):
-                x = X0 + index * slot + (slot - bar) / 2
-                held = min(row.get("reused") or 0, peak) / peak * usable
-                fresh = min(max((row.get("prompt") or 0) - (row.get("reused") or 0), 0), peak) / peak * usable
-                today = bool(row.get("today"))
-                if held > 0:
-                    cv.fill_round(x, top + height - 4 - held, bar, held, 3, TEAL if today else fade(TEAL, .5))
-                if fresh > 0:                                       # a sliver of new tokens still gets seen
-                    fresh = max(fresh, 3.0)
-                    cv.fill_round(x, top + height - 4 - held - fresh, bar, fresh, 3,
-                                  BLUE_LIGHT if today else fade(BLUE, .55))
-        else:
-            cv.text(X0 + 10, top + 11, [run("历史从今日开始积累", LABEL, FAINT)])
-        self.y = top + height + 5
-        slot = CW / max(len(rows), 1)
-        for index, row in enumerate(rows):
-            try:
-                stamp = time.mktime(time.strptime(row.get("day") or "", "%Y-%m-%d"))
-                name = WEEKDAYS[time.localtime(stamp).tm_wday]
-            except ValueError:
-                name = "·"
-            today = bool(row.get("today"))
-            runs = [run(name, 9, TEXT, SEMIBOLD)] if today else [run(name, 9, FAINT)]
-            cv.text(X0 + index * slot + slot / 2, self.y, runs, align="center")
-        self.y += cv.line_height(9) + 6
-        legend = [("复用", TEAL), ("新增", BLUE)]
-        x = X0 + self.legend_width(legend) + 10
-        self.legend(X0, self.y, legend)
-        prices = (self.st.get("history") or {}).get("prices") or (0, 0)
-        note = f"峰值 {toks(peak)} tok/日" if peak else "尚无记录"
-        note += f" · 定价 ${prices[0]:g} / ${prices[1]:g} 每百万 tok" if priced else " · 未定价"
-        cv.text(x, self.y, [run(note, LABEL, FAINT)])
-        self.y += cv.line_height(LABEL) + 10
+                    (f"{speed:.0f} 字/秒" if speed else "—", "平均生成",
+                     GREEN_TEXT if speed else None)], height=42)
+        tail = []
+        if stats.get("ttft_med") is not None:
+            tail.append(f"首字中位 {stats['ttft_med']:.2f} 秒")
+        if stats.get("dur_med") is not None:
+            tail.append(f"用时中位 {stats['dur_med']:.1f} 秒")
+        seven = sum(row.get("requests") or 0 for row in (history.get("week") or []) if isinstance(row, dict))
+        if seven:
+            tail.append(f"近 7 天 {seven:,} 根")
+        if tail:
+            self.y += 6
+            cv.text(X0, self.y, [run(" · ".join(tail), LABEL, FAINT)])
+            self.y += cv.line_height(LABEL)
+        self.y += 10
 
     def footer(self):
         cv = self.cv

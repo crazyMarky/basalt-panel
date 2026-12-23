@@ -9,7 +9,7 @@ inside basalt's 0.10 series, and the first panel for basalt 0.11 is 0.11.0.
 """
 
 MAJOR_MINOR = "0.11"            # the basalt series this panel is built for
-PATCH = 2                       # the panel's own releases inside that series
+PATCH = 3                       # the panel's own releases inside that series
 VERSION = f"{MAJOR_MINOR}.{PATCH}"
 REPO = "https://github.com/crazyMarky/basalt-panel"
 

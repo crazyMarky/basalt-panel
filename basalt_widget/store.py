@@ -309,3 +309,16 @@ class History:
                 return {}
         n, prompt, reused, wait = row
         return {"count": n, "reused": reused / prompt if prompt else None, "wait": wait}
+
+    def day_stats(self, day=None):
+        """Today's requests as the plain figures the card prints under its tiles: the whole day's average
+        generation speed (tokens written over the time spent writing them) and the median time to the
+        first token and to the whole answer. Medians, not means: one cold start must not set the tone."""
+        rows = self.requests(2000, day or time.strftime("%Y-%m-%d"))
+        written = sum(r["output_tokens"] or 0 for r in rows)
+        seconds = sum((r["duration_s"] or 0) - (r["prompt_ms"] or 0) / 1000 for r in rows if r["output_tokens"])
+        med = lambda xs: xs[len(xs) // 2] if xs else None
+        ttfts = sorted(r["ttft_s"] for r in rows if r["ttft_s"] is not None)
+        durs = sorted(r["duration_s"] for r in rows if r["duration_s"] is not None)
+        return {"count": len(rows), "speed_avg": written / seconds if seconds > 0 else None,
+                "ttft_med": med(ttfts), "dur_med": med(durs)}
