@@ -700,17 +700,31 @@ class Card:
         ceiling = next((c for c in (10, 30, 60, 120, 300, 600) if c >= median * 6), 600)
 
         scale_y = self.y + 1
-        label = lambda t: f"{t:g} s" if t < 120 else f"{t / 60:g} 分"
-        cv.text(bar_x, scale_y, [run("0", 9, FAINT)])
-        cv.text(bar_x + bar_w / 2, scale_y, [run(label(ceiling / 2), 9, FAINT)], align="center")
-        cv.text(bar_right, scale_y, [run(label(ceiling), 9, FAINT)], align="right")
-        tail = []
-        if agg.get("count"):
-            tail.append(f"{agg['count']} 根")
-        if agg.get("wait"):
-            tail.append(f"等待共 {agg['wait'] / 60:.1f} 分" if agg["wait"] >= 60 else f"等待共 {agg['wait']:.0f} 秒")
-        if tail:
-            cv.text(X1, scale_y, [run(" · ".join(tail), 9, FAINT)], align="right")
+        hover_row = next((r for r in recent if str(r.get("id")) == str(self.hover or "")[4:]),
+                         None) if (self.hover or "").startswith("req:") else None
+        if hover_row is None:                          # the scale: what a bar's length spans
+            label = lambda t: f"{t:g} s" if t < 120 else f"{t / 60:g} 分"
+            cv.text(bar_x, scale_y, [run("0", 9, FAINT)])
+            cv.text(bar_x + bar_w / 2, scale_y, [run(label(ceiling / 2), 9, FAINT)], align="center")
+            cv.text(bar_right, scale_y, [run(label(ceiling), 9, FAINT)], align="right")
+            tail = []
+            if agg.get("count"):
+                tail.append(f"{agg['count']} 根")
+            if agg.get("wait"):
+                tail.append(f"等待共 {agg['wait'] / 60:.1f} 分" if agg["wait"] >= 60 else f"等待共 {agg['wait']:.0f} 秒")
+            if tail:
+                cv.text(X1, scale_y, [run(" · ".join(tail), 9, FAINT)], align="right")
+        else:                                          # a row under the mouse: its tokens take the scale's place
+            prompt, reused, out = (hover_row.get("prompt_tokens") or 0,
+                                   hover_row.get("reused") or 0, hover_row.get("output_tokens") or 0)
+            runs = [run(f"{clock(hover_row['time'])[:5]}  ", 9, FAINT),
+                    run(f"读入 {toks(prompt)} tok", 9, TEXT)]
+            if prompt:
+                runs.append(run(f"（复用 {reused / max(1, prompt):.0%}）", 9, FAINT))
+            runs.append(run(f"  生成 {toks(out)} tok", 9, TEXT))
+            if hover_row.get("decode_tok_s"):
+                runs.append(run(f"  {hover_row['decode_tok_s']:.0f} 字/秒", 9, FAINT))
+            cv.text(X0, scale_y, runs)
         self.y += cv.line_height(9) + 6
 
         for index in range(rows):
