@@ -302,10 +302,9 @@ class Widget:
         finally:
             canvas.close()
         if drawn != self.heights[self.mode]:       # the blank-state estimate missed a dynamic row (the
-            self.heights[self.mode] = drawn        # today summary, the request scale): fit the window
-            self.rebuild_surface()
-            rect = self.rect()
-            self.place(*self.inside_work_area(rect.left, rect.top))
+            self.heights[self.mode] = drawn        # today summary, the request scale, an opened detail):
+            self.rebuild_surface()                 # fit the window and draw once more into the fitted
+            return self.paint()                    # surface - showing the empty new one flashes the card
         self.painted = self.collector.state
         self.surface.show(self.hwnd, round(view.RADIUS * self.scale), self.settings["opacity"])
 
